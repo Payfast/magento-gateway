@@ -5,7 +5,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -143,8 +143,8 @@ class PaygateConfigProvider implements ConfigProviderInterface
         PayGate $paymentMethod
     ) {
         $this->_logger = $logger;
-        $pre           = __METHOD__ . ' : ';
-        $this->_logger->debug($pre . 'bof');
+        $pre           = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
 
         $this->localeResolver  = $localeResolver;
         $this->config          = $configFactory->create();
@@ -162,7 +162,7 @@ class PaygateConfigProvider implements ConfigProviderInterface
             $this->methods[$code] = $this->paymentHelper->getMethodInstance($code);
         }
 
-        $this->_logger->debug($pre . 'eof and this  methods has : ', $this->methods);
+        $this->_logger->debug($pre . 'end, methods: ', $this->methods);
     }
 
     /**
@@ -171,7 +171,7 @@ class PaygateConfigProvider implements ConfigProviderInterface
     #[ArrayShape(['payment' => "array[]"])]
     public function getConfig(): array
     {
-        $pre                    = __METHOD__ . ' : ';
+        $pre                    = 'Payfast Gateway ' . __METHOD__ . ': ';
         $om                     = ObjectManager::getInstance();
         $customerSession        = $om->create(Session::class);
         $paymentTokenManagement = $om->create(PaymentTokenManagementInterface::class);
@@ -196,7 +196,7 @@ class PaygateConfigProvider implements ConfigProviderInterface
             $isVault = 0;
         }
 
-        $this->_logger->debug($pre . 'bof');
+        $this->_logger->debug($pre . 'start');
         $dbConfig = [
             'payment' => [
                 'paygate' => [
@@ -219,7 +219,7 @@ class PaygateConfigProvider implements ConfigProviderInterface
                 $dbConfig['payment']['paygate']['billingAgreementCode'][$code] = $this->getBillingAgreementCode($code);
             }
         }
-        $this->_logger->debug($pre . 'eof', $dbConfig);
+        $this->_logger->debug($pre . 'end', $dbConfig);
 
         return $dbConfig;
     }
@@ -310,7 +310,10 @@ class PaygateConfigProvider implements ConfigProviderInterface
         $types = [];
         if ($paygate_pay_method_active != '0') {
             foreach ($enable_payment_types as $value) {
-                $types[] = $allTypes[$value];
+                $value = trim($value);
+                if (!empty($value) && isset($allTypes[$value])) {
+                    $types[] = $allTypes[$value];
+                }
             }
         }
 
@@ -347,12 +350,12 @@ class PaygateConfigProvider implements ConfigProviderInterface
      */
     protected function getMethodRedirectUrl(string $code): mixed
     {
-        $pre = __METHOD__ . ' : ';
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
 
         $methodUrl = $this->methods[$code]->getCheckoutRedirectUrl();
 
-        $this->_logger->debug($pre . 'eof');
+        $this->_logger->debug($pre . 'end');
 
         return $methodUrl;
     }
@@ -366,12 +369,12 @@ class PaygateConfigProvider implements ConfigProviderInterface
      */
     protected function getBillingAgreementCode(string $code): bool
     {
-        $pre = __METHOD__ . ' : ';
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
 
         $this->config->setMethod($code);
 
-        $this->_logger->debug($pre . 'eof');
+        $this->_logger->debug($pre . 'end');
 
         // Always return null
         return $this->paygateHelper->shouldAskToCreateBillingAgreement();

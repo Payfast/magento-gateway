@@ -13,7 +13,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -277,11 +277,11 @@ abstract class AbstractPaygate implements
         ManagerInterface $messageManager,
         ResultFactory $resultFactory
     ) {
-        $pre = __METHOD__ . " : ";
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
 
         $this->_logger = $logger;
 
-        $this->_logger->debug($pre . 'bof');
+        $this->_logger->debug($pre . 'start');
 
         $this->_customerSession        = $customerSession;
         $this->_checkoutSession        = $checkoutSession;
@@ -308,7 +308,7 @@ abstract class AbstractPaygate implements
         $parameters    = ['params' => [$this->_configMethod]];
         $this->_config = $this->objectManager->create($this->_configType, $parameters);
 
-        $this->_logger->debug($pre . 'eof');
+        $this->_logger->debug($pre . 'end');
     }
 
     /**
@@ -391,9 +391,7 @@ abstract class AbstractPaygate implements
             $payment = $order->getPayment();
             $payment->setLastTransId($paymentData['PAY_REQUEST_ID'])
                     ->setTransactionId($paymentData['PAY_REQUEST_ID'])
-                    ->setAdditionalInformation(
-                        [Transaction::RAW_DETAILS => (array)$paymentData]
-                    );
+                    ->setAdditionalInformation(Transaction::RAW_DETAILS, (array)$paymentData);
             $formattedPrice = $order->getBaseCurrency()->formatTxt(
                 $order->getGrandTotal()
             );
@@ -423,14 +421,14 @@ abstract class AbstractPaygate implements
 
             $response = $transaction->getTransactionId();
         } catch (Exception $e) {
-            $this->_logger->error($e->getMessage());
+            $this->_logger->error('Payfast Gateway Checkout: ' . $e->getMessage());
         }
 
         return $response;
     }
 
     /**
-     * Paygate session instance getter
+     * Payfast Gateway session instance getter
      *
      * @return Generic
      */

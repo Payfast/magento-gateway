@@ -12,7 +12,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -37,8 +37,10 @@ use Magento\Sales\Model\Order\Payment\Transaction;
 use Magento\Sales\Model\Order\Payment\Transaction\Builder;
 use Magento\Sales\Model\Service\InvoiceService;
 use Magento\Quote\Api\Data\CartInterface;
+use Payfast\PayfastCommon\Gateway\Request\PaymentRequest;
 use PayGate\PayWeb\Model\Config as PayGateConfig;
 use PayGate\PayWeb\Model\ConfigFactory;
+use PayGate\PayWeb\Model\ResponseValidator;
 use Psr\Log\LoggerInterface;
 use GuzzleHttp\Client;
 use Magento\Payment\Api\PaymentMethodListInterface;
@@ -47,10 +49,15 @@ use Magento\Sales\Api\OrderStatusHistoryRepositoryInterface;
 use Magento\Sales\Api\Data\OrderStatusHistoryInterfaceFactory;
 
 /**
- * PayGate Data helper
+ * Payfast Gateway Data helper
  */
 class Data extends AbstractHelper
 {
+    /**
+     * Payfast Gateway's answer to a query for a payment request it has no transaction for
+     */
+    private const NO_TRANSACTION = 'NO_TRANS_DATA';
+
     /**
      * Cache for shouldAskToCreateBillingAgreement()
      *
@@ -120,6 +127,10 @@ class Data extends AbstractHelper
      * @var OrderStatusHistoryInterfaceFactory
      */
     private OrderStatusHistoryInterfaceFactory $historyFactory;
+    /**
+     * @var ResponseValidator
+     */
+    private ResponseValidator $responseValidator;
 
     /**
      * @param Context $context
@@ -139,6 +150,7 @@ class Data extends AbstractHelper
      * @param OrderItemRepositoryInterface $orderItemRepository
      * @param OrderStatusHistoryRepositoryInterface $orderStatusHistoryRepository
      * @param OrderStatusHistoryInterfaceFactory $historyFactory
+     * @param ResponseValidator $responseValidator
      */
     public function __construct(
         Context $context,
@@ -157,12 +169,13 @@ class Data extends AbstractHelper
         OrderRepositoryInterface $orderRepository,
         OrderItemRepositoryInterface $orderItemRepository,
         OrderStatusHistoryRepositoryInterface $orderStatusHistoryRepository,
-        OrderStatusHistoryInterfaceFactory $historyFactory
+        OrderStatusHistoryInterfaceFactory $historyFactory,
+        ResponseValidator $responseValidator
     ) {
         $this->_logger = $context->getLogger();
 
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof, methodCodes is : ', $methodCodes);
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start, method codes: ', $methodCodes);
 
         $this->_paymentData   = $paymentData;
         $this->methodCodes    = $methodCodes;
@@ -170,7 +183,7 @@ class Data extends AbstractHelper
         $this->_paygateconfig = $paygateconfig;
 
         parent::__construct($context);
-        $this->_logger->debug($pre . 'eof');
+        $this->_logger->debug($pre . 'end');
         $this->_transactionBuilder = $_transactionBuilder;
 
         $this->transactionSearchResultInterfaceFactory = $transactionSearchResultInterfaceFactory;
@@ -184,6 +197,7 @@ class Data extends AbstractHelper
         $this->orderItemRepository                     = $orderItemRepository;
         $this->orderStatusHistoryRepository            = $orderStatusHistoryRepository;
         $this->historyFactory                          = $historyFactory;
+        $this->responseValidator                       = $responseValidator;
     }
 
     /**
@@ -193,9 +207,9 @@ class Data extends AbstractHelper
      */
     public function shouldAskToCreateBillingAgreement(): bool
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . "bof");
-        $this->_logger->debug($pre . "eof");
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
+        $this->_logger->debug($pre . 'end');
 
         return self::$_shouldAskToCreateBillingAgreement;
     }
@@ -209,8 +223,8 @@ class Data extends AbstractHelper
      */
     public function getBillingAgreementMethods(CartInterface $quote): array
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
         $result           = [];
         $availableMethods = $this->paymentMethodList->getActiveList($quote->getId());
 
@@ -219,7 +233,7 @@ class Data extends AbstractHelper
                 $result[] = $method;
             }
         }
-        $this->_logger->debug($pre . 'eof | result : ', $result);
+        $this->_logger->debug($pre . 'end, result: ', $result);
 
         return $result;
     }
@@ -236,117 +250,280 @@ class Data extends AbstractHelper
         return $this->_paygateconfig->getConfig($field);
     }
 
-    /**
-     * Fetch Paygate transaction
+        /**
+     * REFERENCE the order's payment was started with, which a query to Payfast Gateway must repeat
      *
-     * @param array $orderQuery
+     * @param Order $order
      *
-     * @return bool|string
-     * @noinspection PhpUndefinedMethodInspection
+     * @return string
      */
-    public function getQueryResult(array $orderQuery): bool|string
+    public function getQueryReference(Order $order): string
     {
-        $store_id = $orderQuery['store_id'] ?? "";
-
-        $encryption_key = $this->_paygateconfig->getEncryptionKey($store_id);
-        $paygate_id     = $this->_paygateconfig->getPaygateId($store_id);
-
-        // Encryption key set in the Merchant Access Portal
-        $encryptionKey  = "$encryption_key";
-        $reference      = $orderQuery['reference'];
-        $transaction_id = $orderQuery['transaction_id'];
-        $data           = [
-            'PAYGATE_ID'     => $paygate_id,
-            'PAY_REQUEST_ID' => "$transaction_id",
-            'REFERENCE'      => "$reference",
-        ];
-
-        $enableLogging = $this->_paygateconfig->getEnableLogging();
-
-        //@codingStandardsIgnoreStart
-        $checksum = md5(implode('', $data) . $encryptionKey);
-        //@codingStandardsIgnoreEnd
-
-        $data['CHECKSUM'] = $checksum;
-
-        $fieldsString = http_build_query($data);
-        $response     = $this->httpClient->post('https://secure.paygate.co.za/payweb3/query.trans', [
-            'headers' => [
-                'Content-Type' => 'application/x-www-form-urlencoded',
-            ],
-            'body'    => $fieldsString,
-        ]);
-
-        // Execute post
-        $responseBody = $response->getBody()->getContents();
-
-        if ($enableLogging) {
-            $this->_logger->info('Fetch Transaction Data: ' . json_encode($data));
-            $this->_logger->info('Fetch Transaction Result: ' . json_encode($responseBody));
-        }
-
-        return $responseBody;
+        return $this->responseValidator->getQueryReference($order);
     }
+
+/**
+ * Fetch Payfast Gateway transaction
+ *
+ * @param array $orderQuery
+ *
+ * @return bool|string
+ * @noinspection PhpUndefinedMethodInspection
+ */
+public function getQueryResult(array $orderQuery): bool|string
+{
+    $store_id    = $orderQuery['store_id'] ?? "";
+    $paymentType = $orderQuery['payment_type'] ?? 'CC';
+
+    $credentials   = $this->_paygateconfig->getTerminalCredentials($paymentType, $store_id);
+    $paygate_id    = $credentials['terminal_id'];
+    $encryptionKey = $credentials['encryption_key'];
+
+    $this->_logger->info(
+        'Payfast Gateway Query: terminal routing: payment type [' . $paymentType . '] -> terminal ID [' . $paygate_id . ']'
+    );
+
+    $reference      = $orderQuery['reference'];
+    $transaction_id = $orderQuery['transaction_id'];
+
+    $data = [
+        'PAYGATE_ID'     => $paygate_id,
+        'PAY_REQUEST_ID' => "$transaction_id",
+        'REFERENCE'      => "$reference",
+    ];
+
+    // CHECKSUM must be calculated over the fields in order, then the key appended.
+    $data['CHECKSUM'] = hash('md5', implode('', $data) . $encryptionKey);
+
+    $enableLogging = $this->_paygateconfig->getEnableLogging();
+
+    // Direct Guzzle POST — no vendor PaymentRequest, no $_SERVER['HTTP_HOST'] dependency.
+    // (The vendor library reads $_SERVER['HTTP_HOST'] for a Referer header, which
+    //  does not exist in CLI/cron and previously caused the cron to crash.)
+    $response = $this->httpClient->post(
+        'https://secure.paygate.co.za/payweb3/query.trans',
+        [
+            'headers' => ['Content-Type' => 'application/x-www-form-urlencoded'],
+            'body'    => http_build_query($data),
+        ]
+    );
+
+    // Extract the body — this is the URL-encoded string like
+    $responseBody = $response->getBody()->getContents();
+
+    if ($enableLogging) {
+        // Parse response parameters (URL-encoded format)
+        parse_str($responseBody, $parsedResponse);
+        $status     = $parsedResponse['TRANSACTION_STATUS'] ?? 'unknown';
+        $resultCode = $parsedResponse['RESULT_CODE'] ?? 'unknown';
+
+        $this->_logger->info(
+            sprintf('Payfast Gateway Query: result: TRANSACTION_STATUS [%s], RESULT_CODE [%s]', $status, $resultCode)
+        );
+    }
+
+    return $responseBody;
+}
 
     /**
      * Update order payment status
      *
      * @param Order $order
      * @param array $resp
+     * @param bool $cancelOnError Cancel the order when Payfast Gateway answers the query with an error (the cron, which only
+     *                            asks about orders left unpaid for more than an hour)
      *
      * @return bool
      * @throws Exception
      */
-    public function updatePaymentStatus(Order $order, array $resp): bool
+    public function updatePaymentStatus(Order $order, array $resp, bool $cancelOnError = false): bool
     {
         $response = false;
 
         if (!empty($resp)) {
             $paymentData = [];
-            foreach ($resp as $param) {
-                $pr = explode("=", $param);
+            foreach ($resp as $key => $param) {
+                if (is_string($key)) {
+                    // Already-parsed associative array (admin Fetch path via ResponseValidator::parseQueryResponse())
+                    $paymentData[$key] = $param;
+                    continue;
+                }
+
+                // Raw "KEY=VALUE" segment (cron path)
+                $pr = explode('=', (string)$param, 2);
                 if (isset($pr[1])) {
-                    $paymentData[$pr[0]] = $pr[1];
+                    // Decode so the CHECKSUM is calculated over the values Payfast Gateway signed
+                    $paymentData[$pr[0]] = urldecode($pr[1]);
                 } else {
-                    $this->_logger->error("Empty Response " . json_encode($param));
+                    $this->_logger->error("Payfast Gateway Query: empty response " . json_encode($param));
                 }
             }
+
+            $status    = isset($paymentData['TRANSACTION_STATUS']) ? (int)$paymentData['TRANSACTION_STATUS'] : null;
+            $isDecline = ($status === 2);
+
+            if ($order->getData('payweb_payment_processed') == 1 && !$isDecline) {
+                $this->_logger->info(
+                    'Payfast Gateway Query (Cron): order ID ' . $order->getId() .
+                    ': payment already processed by the notification or the redirect, skipped.'
+                );
+                return true; // Return true to prevent further processing
+            }
+
+            // Payfast Gateway could not answer the query (a wrong key or reference gives DATA_CHK, for example). That says
+            // nothing about the payment, so "Fetch" in the admin leaves the order as it is. The cron asks only about
+            // orders left unpaid for more than an hour: it cancels the order rather than ask again on every run, and
+            // says why on the order. NO_TRANS_DATA is a customer who never paid, and always cancels (below).
+            if (isset($paymentData['ERROR']) && $paymentData['ERROR'] !== self::NO_TRANSACTION) {
+                if (!$cancelOnError) {
+                    $this->_logger->error(
+                        'Payfast Gateway Query: order ID ' . $order->getId() . ': the gateway answered with error '
+                        . $paymentData['ERROR'] . ', order not updated.'
+                    );
+
+                    return false;
+                }
+
+                $this->_logger->error(
+                    'Payfast Gateway Query (Cron): order ID ' . $order->getId() . ': the gateway answered with error '
+                    . $paymentData['ERROR'] . ', order cancelled.'
+                );
+
+                $order->setStatus(Order::STATE_CANCELED);
+                $order->setState(Order::STATE_CANCELED);
+                $order->getPayment()->setIsTransactionClosed(1);
+                $history = $order->addCommentToStatusHistory(
+                    __(
+                        'Payfast Gateway Query (Cron): The gateway answered the payment query with error %1 for an order unpaid '
+                        . 'for more than an hour. Order cancelled.',
+                        $paymentData['ERROR']
+                    )
+                );
+                $history->setIsCustomerNotified(false);
+
+                try {
+                    $this->orderStatusHistoryRepository->save($history);
+                    $this->orderRepository->save($order);
+                } catch (LocalizedException $e) {
+                    $this->_logger->error('Payfast Gateway Query: order save error: ' . $e->getMessage());
+                }
+
+                return false;
+            }
+
             if (isset($paymentData['ERROR'])) {
                 $status = Order::STATE_CANCELED;
                 $order->setStatus($status);
                 $order->setState($status);
+
+                $payment = $order->getPayment();
+                $payment->setTransactionId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setIsTransactionClosed(1);
+                $payment->setLastTransId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setAdditionalInformation(Transaction::RAW_DETAILS, (array)$paymentData);
+
                 $this->orderRepository->save($order);
 
                 return false;
             }
 
-            if ($paymentData['TRANSACTION_STATUS'] == 1) {
-                try {
-                    $status_canceled = Order::STATE_CANCELED;
-                    if ($order->getStatus() == $status_canceled) {
-                        $this->restoreOrder($order);
-                    }
+            if (!$this->responseValidator->isValidResponse($order, $paymentData)) {
+                $this->_logger->error(
+                    'Payfast Gateway Query (Cron): order ID ' . $order->getId() . ': response failed validation, order not updated.'
+                );
 
-                    $status = Order::STATE_COMPLETE;
+                return false;
+            }
+
+            // Decline-first: Check for declined status (2) before processing success
+            if (isset($paymentData['TRANSACTION_STATUS']) && $paymentData['TRANSACTION_STATUS'] == 2) {
+                $status = Order::STATE_CANCELED;
+                $order->setStatus($status);
+                $order->setState($status);
+
+                $payment = $order->getPayment();
+                $payment->setTransactionId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setIsTransactionClosed(1);
+                $payment->setLastTransId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setAdditionalInformation(Transaction::RAW_DETAILS, (array)$paymentData);
+
+                $history = $order->addCommentToStatusHistory(
+                    __(
+                        'Payfast Gateway Query (Cron): Transaction declined (Status 2). Order cancelled. Pay_Request_Id: %1',
+                        $paymentData['PAY_REQUEST_ID'] ?? 'unknown'
+                    )
+                );
+                $history->setIsCustomerNotified(false);
+
+                try {
+                    $this->orderStatusHistoryRepository->save($history);
+                    $this->orderRepository->save($order);
+                } catch (LocalizedException $e) {
+                    $this->_logger->error('Payfast Gateway Query: order save error: ' . $e->getMessage());
+                }
+
+                $this->createTransaction($order, $paymentData);
+            } elseif (isset($paymentData['TRANSACTION_STATUS']) && $paymentData['TRANSACTION_STATUS'] == 1) {
+                // Prevent reactivation and invoicing of cancelled orders
+                if ($order->getState() === Order::STATE_CANCELED) {
+                    $this->_logger->info(
+                        'Payfast Gateway Query (Cron): order #' . $order->getIncrementId() .
+                        ': order is cancelled, not reactivated. PAY_REQUEST_ID: ' . ($paymentData['PAY_REQUEST_ID'] ?? 'unknown')
+                    );
+                    return false;
+                }
+
+                try {
+                    $status = Order::STATE_PROCESSING;
 
                     if ($order->getInvoiceCollection()->count() <= 0) {
-                        $status = Order::STATE_PROCESSING;
                         $this->generateInvoice($order);
                     }
 
                     $order->setStatus($status);
                     $order->setState($status);
+                    $order->setData('payweb_payment_processed', 1);
                     $this->orderRepository->save($order);
 
                     $response = true;
                 } catch (Exception $ex) {
-                    $this->_logger->error($ex->getMessage());
+                    $this->_logger->error('Payfast Gateway Query: ' . $ex->getMessage());
                 }
             } else {
+                $this->_logger->info(
+                    'Payfast Gateway Query (Cron): transaction status other than 1 or 2 (status '
+                    . ($paymentData['TRANSACTION_STATUS'] ?? 'unknown')
+                    . ') for PAY_REQUEST_ID: '
+                    . ($paymentData['PAY_REQUEST_ID'] ?? 'unknown')
+                );
+
                 $status = Order::STATE_CANCELED;
                 $order->setStatus($status);
                 $order->setState($status);
-                $this->orderRepository->save($order);
+
+                $payment = $order->getPayment();
+                $payment->setTransactionId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setIsTransactionClosed(1);
+                $payment->setLastTransId($paymentData['PAY_REQUEST_ID'] ?? '');
+                $payment->setAdditionalInformation(Transaction::RAW_DETAILS, (array)$paymentData);
+
+                $history = $order->addCommentToStatusHistory(
+                    __(
+                        'Payfast Gateway Query (Cron): Transaction not approved (Status: %1). Order cancelled. Pay_Request_Id: %2',
+                        $paymentData['TRANSACTION_STATUS'] ?? 'unknown',
+                        $paymentData['PAY_REQUEST_ID'] ?? 'unknown'
+                    )
+                );
+                $history->setIsCustomerNotified(false);
+
+                try {
+                    $this->orderStatusHistoryRepository->save($history);
+                    $this->orderRepository->save($order);
+                } catch (LocalizedException $e) {
+                    $this->_logger->error('Payfast Gateway Query: order save error: ' . $e->getMessage());
+                }
+
+                $this->createTransaction($order, $paymentData);
             }
         }
 
@@ -406,7 +583,7 @@ class Data extends AbstractHelper
                 $this->orderRepository->save($order);
             } catch (LocalizedException $e) {
                 // Handle any exceptions during the save process
-                $this->_logger->error('Order save error: ' . $e->getMessage());
+                $this->_logger->error('Payfast Gateway Query: order save error: ' . $e->getMessage());
             }
         }
     }
@@ -459,9 +636,7 @@ class Data extends AbstractHelper
             $payment = $order->getPayment();
             $payment->setLastTransId($paymentData['PAY_REQUEST_ID'])
                     ->setTransactionId($paymentData['PAY_REQUEST_ID'])
-                    ->setAdditionalInformation(
-                        [Transaction::RAW_DETAILS => (array)$paymentData]
-                    );
+                    ->setAdditionalInformation(Transaction::RAW_DETAILS, (array)$paymentData);
             $formattedPrice = $order->getBaseCurrency()->formatTxt(
                 $order->getGrandTotal()
             );
@@ -488,7 +663,7 @@ class Data extends AbstractHelper
 
             $response = $transaction->getTransactionId();
         } catch (Exception $e) {
-            $this->_logger->error($e->getMessage());
+            $this->_logger->error('Payfast Gateway Query: ' . $e->getMessage());
         }
 
         return $response;

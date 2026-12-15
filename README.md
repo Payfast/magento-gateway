@@ -1,8 +1,8 @@
-# PayWeb_Magento_2
+# magento-gateway
 
-## Paygate Magento plugin v2.6.2 for Magento v2.4.7
+## Payfast Gateway plugin v2.7.0 for Magento v2.4.9
 
-This is the Paygate PayWeb3 plugin for Magento 2. Please feel free to contact the Payfast support team at
+This is the Payfast Gateway plugin for Magento 2. Please feel free to contact the Payfast support team at
 support@payfast.help should you require any assistance.
 
 ## Installation
@@ -15,10 +15,10 @@ support@payfast.help should you require any assistance.
         composer require paygate/paygate-payweb-gateway
         ```
     - **Option 2: Manual Installation**
-        - Visit the [releases page](https://github.com/Paygate/PayWeb_Magento_2/releases) and
-          download [PayGate.zip](https://github.com/Paygate/PayWeb_Magento_2/releases/download/v2.6.2/PayGate.zip).
-        - Extract the contents of `PayGate.zip`, then upload the newly created **PayGate** directory into your Magento
-          app/code directory (e.g. magentorootfolder/app/code/).
+        - Visit the [releases page](https://github.com/Payfast/magento-gateway/releases) and
+          download [PayGate.zip](https://github.com/Payfast/magento-gateway/releases/download/v2.7.0/PayGate.zip).
+        - Extract the contents of `PayGate.zip`, then upload the newly created **PayGate** directory into your
+          Magento app/code directory (e.g. magentorootfolder/app/code/).
 
 2. **Install the Plugin**
 
@@ -35,7 +35,7 @@ support@payfast.help should you require any assistance.
 
     - Login to the Magento admin panel.
     - Navigate to **Stores > Configuration > Sales > Payment Methods** and click on
-      **Paygate PayWeb3**.
+      **Payfast Gateway**.
     - Configure the module according to your needs, then click the **Save Config** button.
 
 ## Collaboration

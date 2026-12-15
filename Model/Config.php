@@ -6,7 +6,7 @@
 /** @noinspection PhpUnused */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -30,7 +30,7 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Config model that is aware of all \PayGate\PayWeb payment methods
- * Works with Paygate-specific system configuration
+ * Works with Payfast Gateway-specific system configuration
  * @SuppressWarnings(PHPMD.ExcesivePublicCount)
  * @SuppressWarnings(PHPMD.ExcessiveClassComplexity)
  */
@@ -56,10 +56,10 @@ class Config extends AbstractConfig
     protected array $_supportedBuyerCountryCodes = ['ZA'];
 
     /**
-     * Currency codes supported by Paygate methods
+     * Currency codes supported by Payfast Gateway methods
      * @var string[]
      */
-    protected array $_supportedCurrencyCodes = ['USD', 'EUR', 'GPD', 'ZAR', 'BWP', 'NAD'];
+    protected array $_supportedCurrencyCodes = ['USD', 'EUR', 'GBP', 'ZAR', 'BWP', 'NAD', 'KES', 'ZMW', 'MWK'];
 
     /**
      * @var LoggerInterface
@@ -122,7 +122,7 @@ class Config extends AbstractConfig
     }
 
     /**
-     * Return buyer country codes supported by Paygate
+     * Return buyer country codes supported by Payfast Gateway
      *
      * @return string[]
      */
@@ -187,36 +187,36 @@ class Config extends AbstractConfig
     }
 
     /**
-     * Get Paygate "mark" image URL
+     * Get Payfast Gateway "mark" image URL
      *
      * @return string
      */
     public function getPaymentMarkImageUrl(): string
     {
-        return $this->_assetRepo->getUrl('PayGate_PayWeb::images/paygate.svg');
+        return $this->_assetRepo->getUrl('PayGate_PayWeb::images/payfast-logo.svg');
     }
 
     /**
-     * Get "What Is Paygate" localized URL
+     * Get "What Is Payfast Gateway" localized URL
      * Supposed to be used with "mark" as popup window
      *
      * @return string
      */
     public function getPaymentMarkWhatIsPaygate(): string
     {
-        return 'Paygate Payment gateway';
+        return 'Payfast Gateway Payment';
     }
 
     /**
-     * Mapper from Paygate-specific payment actions to Magento payment actions
+     * Mapper from Payfast Gateway-specific payment actions to Magento payment actions
      *
      * @return string|null
      */
     public function getPaymentAction(): ?string
     {
         $paymentAction = null;
-        $pre           = __METHOD__ . ' : ';
-        $this->_logger->debug($pre . 'bof');
+        $pre           = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
 
         $action = $this->getValue('paymentAction');
 
@@ -232,11 +232,12 @@ class Config extends AbstractConfig
                 break;
             default:
                 $this->_logger->error(
-                    "$action not " . self::PAYMENT_ACTION_AUTH . " or " . self::PAYMENT_ACTION_SALE . " " . self::PAYMENT_ACTION_ORDER
+                    "Payfast Gateway Config: payment action $action is not " . self::PAYMENT_ACTION_AUTH . ", "
+                    . self::PAYMENT_ACTION_SALE . " or " . self::PAYMENT_ACTION_ORDER . "."
                 );
         }
 
-        $this->_logger->debug($pre . 'eof : paymentAction is ' . $paymentAction);
+        $this->_logger->debug($pre . 'end, payment action: ' . $paymentAction);
 
         return $paymentAction;
     }
@@ -251,20 +252,20 @@ class Config extends AbstractConfig
     public function isCurrencyCodeSupported(string $code): bool
     {
         $supported = false;
-        $pre       = __METHOD__ . ' : ';
+        $pre       = 'Payfast Gateway ' . __METHOD__ . ': ';
 
-        $this->_logger->debug($pre . "bof and code: $code");
+        $this->_logger->debug($pre . "start, code: $code");
 
         if (in_array($code, $this->_supportedCurrencyCodes)) {
             $supported = true;
         }
 
-        $this->_logger->debug($pre . "eof and supported : $supported");
+        $this->_logger->debug($pre . "end, supported: $supported");
 
         return $supported;
     }
 
-    public function getConfig($field, $store_id = null)
+    public function getConfig(string $field, int|string|null $store_id = null)
     {
         $path       = "payment/paygate/$field";
         $storeScope = ScopeInterface::SCOPE_STORE;
@@ -325,7 +326,7 @@ class Config extends AbstractConfig
     /**
      * Get Encryption key from configuration
      **/
-    public function getEncryptionKey($store_id = null): string
+    public function getEncryptionKey(int|string|null $store_id = null): string
     {
         $encryptionKey = $this->getConfig('encryption_key');
         if ($store_id) {
@@ -340,9 +341,9 @@ class Config extends AbstractConfig
     }
 
     /**
-     * Get Paygate id from configuration
+     * Get Payfast Gateway ID from configuration
      **/
-    public function getPaygateId($store_id = null): string
+    public function getPaygateId(int|string|null $store_id = null): string
     {
         $paygateId = trim($this->getConfig('paygate_id'));
         if ($store_id) {
@@ -357,11 +358,85 @@ class Config extends AbstractConfig
     }
 
     /**
-     * Get Paygate id from configuration
+     * Get Payfast Gateway ID from configuration
      **/
     public function getEnableLogging(): string
     {
         return trim($this->getConfig('enable_logging'));
+    }
+
+    /**
+     * Get payment type terminal configurations
+     *
+     * @param int|null $store_id
+     *
+     * @return array
+     **/
+    public function getPaymentTypeTerminals(int|string|null $store_id = null): array
+    {
+        $config = $this->getConfig('payment_type_terminals');
+        if ($store_id) {
+            $config = $this->getConfig('payment_type_terminals', $store_id);
+        }
+
+        if (empty($config)) {
+            return [];
+        }
+
+        if (is_array($config)) {
+            return $config;
+        }
+
+        try {
+            $decoded = json_decode($config, true);
+
+            return is_array($decoded) ? $decoded : [];
+        } catch (\Exception $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Get terminal credentials for a specific payment type
+     *
+     * @param string $paymentType
+     * @param int|null $store_id
+     *
+     * @return array ['terminal_id' => string, 'encryption_key' => string]
+     **/
+    public function getTerminalCredentials(string $paymentType, int|string|null $store_id = null): array
+    {
+        $paymentTypeTerminals = $this->getPaymentTypeTerminals($store_id);
+
+        foreach ($paymentTypeTerminals as $config) {
+            if (isset($config['payment_type']) && trim((string)$config['payment_type']) === trim($paymentType)) {
+                $terminalId    = $config['terminal_id'] ?? '';
+                $encryptionKey = $config['encryption_key'] ?? '';
+
+                if (!empty($terminalId) && !empty($encryptionKey)) {
+                    if (strpos($encryptionKey, '0:') === 0 || strpos($encryptionKey, '1:') === 0) {
+                        $encryptionKey = $this->encryptor->decrypt($encryptionKey);
+                    }
+
+                    return [
+                        'terminal_id'    => $terminalId,
+                        'encryption_key' => $encryptionKey
+                    ];
+                }
+            }
+        }
+
+        if ($this->isTestMode()) {
+            return [
+                'terminal_id'    => '10011072130',
+                'encryption_key' => 'secret'
+            ];
+        }
+
+        return [
+            'terminal_id'    => $this->getPaygateId($store_id),
+            'encryption_key' => $this->getEncryptionKey($store_id)
+        ];
     }
 
     /**
@@ -382,7 +457,7 @@ class Config extends AbstractConfig
 
     /**
      * _mapPayGateFieldset
-     * Map Paygate config fields
+     * Map Payfast Gateway config fields
      *
      * @param string $fieldName
      *

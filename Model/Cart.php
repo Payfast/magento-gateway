@@ -5,7 +5,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -17,8 +17,8 @@ namespace PayGate\PayWeb\Model;
 use Magento\Payment\Model\Cart\SalesModel\SalesModelInterface;
 
 /**
- * Paygate-specific model for shopping cart items and totals
- * The main idea is to accommodate all possible totals into Paygate-compatible 4 totals and line items
+ * Payfast Gateway-specific model for shopping cart items and totals
+ * The main idea is to accommodate all possible totals into Payfast Gateway-compatible 4 totals and line items
  */
 class Cart extends \Magento\Payment\Model\Cart
 {
@@ -75,7 +75,7 @@ class Cart extends \Magento\Payment\Model\Cart
     }
 
     /**
-     * Check the line items and totals according to Paygate business logic limitations
+     * Check the line items and totals according to Payfast Gateway business logic limitations
      *
      * @return       void
      */
@@ -108,7 +108,7 @@ class Cart extends \Magento\Payment\Model\Cart
     }
 
     /**
-     * Import items from sales model with workarounds for Paygate
+     * Import items from sales model with workarounds for Payfast Gateway
      *
      * @return       void
      */
@@ -183,7 +183,7 @@ class Cart extends \Magento\Payment\Model\Cart
     {
         if (empty($this->_transferFlags[self::AMOUNT_DISCOUNT])) {
             $sum -= $this->getDiscount();
-            // Paygate requires the discount to be less than items subtotal
+            // Payfast Gateway requires the discount to be less than items subtotal
             $this->_areAmountsValid = round($this->getDiscount(), 4) < round($itemsSubtotal, 4);
         } else {
             $this->_areAmountsValid = $itemsSubtotal > 0.00001;
@@ -200,7 +200,7 @@ class Cart extends \Magento\Payment\Model\Cart
 
         // Aggregate item price if item qty * price does not match row total
         if ($amount * $qty != $itemBaseRowTotal) {
-            $amount = (double)$itemBaseRowTotal;
+            $amount = (float)$itemBaseRowTotal;
         }
 
         return $amount;
@@ -208,7 +208,7 @@ class Cart extends \Magento\Payment\Model\Cart
 
     private function _getSubAggregatedLabel($amount, $qty)
     {
-        // Workaround in case if item subtotal precision is not compatible with Paygate (.2)
+        // Workaround in case if item subtotal precision is not compatible with Payfast Gateway (.2)
         return ($amount - round($amount, 2)) ? ' x' . $qty : '';
     }
 
@@ -227,7 +227,7 @@ class Cart extends \Magento\Payment\Model\Cart
      * - Apply Customer Tax = After Discount
      * - Create a cart price rule with % discount applied to the Shipping Amount
      * - Run shopping cart and estimate shipping
-     * - Go to Paygate
+     * - Go to Payfast Gateway
      *
      * @param SalesModelInterface $salesEntity
      *
@@ -237,7 +237,7 @@ class Cart extends \Magento\Payment\Model\Cart
         SalesModelInterface $salesEntity
     ) {
         $dataContainer = $salesEntity->getTaxContainer();
-        $this->addTax((double)$dataContainer->getBaseDiscountTaxCompensationAmount());
-        $this->addTax((double)$dataContainer->getBaseShippingDiscountTaxCompensationAmnt());
+        $this->addTax((float)$dataContainer->getBaseDiscountTaxCompensationAmount());
+        $this->addTax((float)$dataContainer->getBaseShippingDiscountTaxCompensationAmnt());
     }
 }

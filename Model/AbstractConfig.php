@@ -5,7 +5,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -130,7 +130,7 @@ abstract class AbstractConfig extends Config
      *
      * @SuppressWarnings(PHPMD.UnusedFormalParameter)
      * @noinspection PhpUnusedParameterInspection
-     */
+     */ 
     public function getValue($field, $storeId = null): ?string
     {
         $underscored = strtolower(preg_replace('/(.)([A-Z])/', "$1_$2", $field));
