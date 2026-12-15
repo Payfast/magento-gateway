@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -17,14 +17,15 @@ use Magento\Framework\View\Element\Template\Context;
 use PayGate\PayWeb\Helper\Data;
 use PayGate\PayWeb\Model\Config;
 use PayGate\PayWeb\Model\ConfigFactory;
-use PayGate\PayWeb\Model\Paygate;
 
 class Form extends \Magento\Payment\Block\Form
 {
     /**
-     * @var string|Paygate Payment method code
+     * Payment method code
+     *
+     * @var string
      */
-    protected Paygate|string $_methodCode = Config::METHOD_CODE;
+    protected $_methodCode = Config::METHOD_CODE;
 
     /**
      * @var Data
@@ -80,8 +81,8 @@ class Form extends \Magento\Payment\Block\Form
         array $data = []
     ) {
         $this->_logger = $context->getLogger();
-        $pre           = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre           = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
         $this->_paygateData         = $paygateData;
         $this->paygateConfigFactory = $paygateConfigFactory;
         $this->_localeResolver      = $localeResolver;
@@ -89,18 +90,18 @@ class Form extends \Magento\Payment\Block\Form
         $this->_isScopePrivate      = true;
         $this->currentCustomer      = $currentCustomer;
         parent::__construct($context, $data);
-        $this->_logger->debug($pre . "eof");
+        $this->_logger->debug($pre . 'end');
     }
 
     /**
      * Payment method code getter
      *
-     * @return string|Paygate
+     * @return string
      */
-    public function getMethodCode(): string|Paygate
+    public function getMethodCode(): string
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
 
         return $this->_methodCode;
     }
@@ -113,8 +114,8 @@ class Form extends \Magento\Payment\Block\Form
      */
     protected function _construct()
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
         $this->_config = $this->paygateConfigFactory->create()->setMethod($this->getMethodCode());
         parent::_construct();
 

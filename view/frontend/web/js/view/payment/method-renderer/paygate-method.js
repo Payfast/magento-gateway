@@ -1,7 +1,7 @@
 // noinspection UnnecessaryLocalVariableJS,JSCheckFunctionSignatures,JSUnresolvedFunction,JSUnresolvedVariable,EqualityComparisonWithCoercionJS,JSUnusedGlobalSymbols,JSUnusedLocalSymbols
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -135,7 +135,7 @@ define(
             let data = this.getData()
             if (this.forcePaymentType() == 1 && data.additional_data['paygate-payment-type'] == 0) {
               self.isPlaceOrderActionAllowed(true)
-              alert('Please select a Paygate payment type.')
+              alert('Please select a Payfast payment type.')
             } else {
               placeOrder = placeOrderAction(data, false, this.messageContainer)
               $.when(placeOrder).fail(

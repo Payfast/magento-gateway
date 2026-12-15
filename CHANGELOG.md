@@ -1,5 +1,35 @@
 # Changelog
 
+## [[v2.7.0]](https://github.com/Payfast/magento-gateway/releases/download/v2.7.0/magento-gateway.zip)
+
+### Added
+
+- Revised configuration branding to Payfast Gateway.
+- Added Payfast Common Library v1.4.1.
+- Added support for multiple Terminal IDs per Payment Type so you can configure unique terminal credentials for each payment method, providing greater flexibility and control over payment routing.
+- Added PHP 8.4 compatibility.
+- Added Magento 2.4.9 and PHP 8.5 compatibility.
+
+### Changed
+
+- Set Default Active config field to "0".
+
+### Fixed
+
+- Important security updates: we recommend that all merchants update.
+- Fixed an issue where duplicate invoices could be generated for payments with IPN disabled.
+- Fixed a build error caused by implicitly nullable constructor parameters.
+- Declined and cancelled orders now remain closed and are no longer invoiced.
+- Fixed an issue where successfully paid orders could be cancelled after delayed IPN retries when the cron query raced with the notification handler.
+- Fixed an issue where a paid order could show the full amount as still due when "Disable IPN" is set to "Yes": the notification is now acknowledged but no longer processed alongside the redirect.
+- Fixed the REST API route for orders placed through the API (`/V1/payweb/request/query/:id`) returning an empty response instead of the PayWeb request ID and checksum.
+- Fixed an issue where a customer who had paid could be sent to the cart instead of the success page when the IPN notification was processed before they returned to the store.
+- Fixed an issue where an order placed through the REST API stayed unpaid after a successful payment: the IPN notification and the payment query for such an order were refused.
+- Fixed an issue where "Fetch" in the admin cancelled an order when Payfast Gateway answered the query with an error. The payment query cron still cancels an order left unpaid for more than an hour, and records the reason on the order.
+- The payment query cron now asks only about this module's orders left unpaid for more than an hour and less than a day. It used to load every order waiting for payment, of any payment method and any age, on every run.
+- Fixed an issue where an order of less than 1.00 could not be paid: the amount was sent with leading zeros, which Payfast Gateway refuses.
+- Fixed an issue where Payfast could be missing from the checkout's payment methods when the module's script loaded slowly, for a cart with no shipping step.
+
 ## [[v2.6.2]](https://github.com/Paygate/PayWeb_Magento_2/releases/tag/v2.6.2)
 
 ### Changed

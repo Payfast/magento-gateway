@@ -9,7 +9,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -33,6 +33,11 @@ use Psr\Log\LoggerInterface;
 
 class CronQuery
 {
+    /** An order is asked about once it has been unpaid for this long. */
+    private const ASK_AFTER = 'PT60M';
+    /** An order older than this is not asked about any more. */
+    private const ASK_UNTIL = 'PT24H';
+
     /**
      * @var TransactionSearchResultInterfaceFactory
      */
@@ -92,11 +97,11 @@ class CronQuery
         OrderRepositoryInterface $orderRepository,
         LoggerInterface $logger
     ) {
-        $pre = __METHOD__ . " : ";
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
 
         $this->_logger = $logger;
 
-        $this->_logger->debug($pre . 'bof');
+        $this->_logger->debug($pre . 'start');
 
         $this->_paymentMethod                          = $paymentMethod;
         $this->paygateHelper                           = $paygateHelper;
@@ -119,16 +124,25 @@ class CronQuery
         $this->state->emulateAreaCode(
             Area::AREA_FRONTEND,
             function () {
-                $cutoffTime = (new DateTime())->sub(new DateInterval('PT60M'))->format('Y-m-d H:i:s');
-                $this->_logger->info('Cutoff: ' . $cutoffTime);
+                // Only this module's orders left unpaid for more than an hour and for less than a day. An older order
+                // is never asked about again, so stale orders cannot build up into a longer run every ten minutes.
+                $cutoffTime = (new DateTime())->sub(new DateInterval(self::ASK_AFTER))->format('Y-m-d H:i:s');
+                $oldestTime = (new DateTime())->sub(new DateInterval(self::ASK_UNTIL))->format('Y-m-d H:i:s');
+                $this->_logger->info('Payfast Gateway Cron: cutoff: ' . $cutoffTime . ', oldest: ' . $oldestTime);
                 $ocf = $this->_orderCollectionFactory->create();
                 $ocf->addAttributeToSelect('entity_id');
                 $ocf->addAttributeToFilter('state', ['eq' => 'pending_payment']);
                 $ocf->addAttributeToFilter('created_at', ['lt' => $cutoffTime]);
+                $ocf->addAttributeToFilter('created_at', ['gteq' => $oldestTime]);
                 $ocf->addAttributeToFilter('updated_at', ['lt' => $cutoffTime]);
+                $ocf->getSelect()->join(
+                    ['payweb_payment' => $ocf->getTable('sales_order_payment')],
+                    'payweb_payment.parent_id = main_table.entity_id',
+                    []
+                )->where('payweb_payment.method = ?', PayGateConfig::METHOD_CODE);
                 $orderIds = $ocf->getData();
 
-                $this->_logger->info('Pending orders found: ' . json_encode($orderIds));
+                $this->_logger->info('Payfast Gateway Cron: pending orders found: ' . json_encode($orderIds));
 
                 foreach ($orderIds as $orderId) {
                     $order_id                = $orderId['entity_id'];
@@ -139,11 +153,20 @@ class CronQuery
 
                     $transactionId = $transaction->getData('txn_id');
                     $order         = $this->orderRepository->get($orderId['entity_id']);
+                    
+                    if ($order->getData('payweb_payment_processed') == 1) {
+                        $this->_logger->info(
+                            'Payfast Gateway Cron: order ID ' . $order->getId() . 
+                            ': payment already processed by the notification, skipped.'
+                        );
+                        continue;
+                    }
                     //Get Payment
                     $payment           = $order->getPayment();
                     $paymentMethodType = $payment
                                              ->getAdditionalInformation(
                                              )['raw_details_info']["PAYMENT_METHOD_TYPE"] ?? "0";
+                    $paygatePaymentType = $payment->getAdditionalInformation('paygate-payment-type') ?? 'CC';
                     $PaymentTitle      = $order->getPayment()->getMethodInstance()->getTitle();
                     $transactionData   = $transaction->getData();
                     if (isset($transactionData['additional_information']['raw_details_info'])) {
@@ -154,19 +177,22 @@ class CronQuery
                     }
 
                     if (!empty($transactionId) && $PaymentTitle === "PAYGATE_PAYWEB") {
-                        $this->_logger->info('Processing order #' . $orderId['entity_id']);
+                        $this->_logger->info('Payfast Gateway Cron: order ID ' . $orderId['entity_id'] . ': processing.');
                         $orderquery['orderId']        = $order->getRealOrderId();
                         $orderquery['country']        = $order->getBillingAddress()->getCountryId();
                         $orderquery['currency']       = $order->getOrderCurrencyCode();
                         $orderquery['amount']         = $order->getGrandTotal();
-                        $orderquery['reference']      = $order->getRealOrderId();
+                        $orderquery['reference']      = $this->paygateHelper->getQueryReference($order);
                         $orderquery['transaction_id'] = $transactionId;
+                        $orderquery['store_id']       = $order->getStoreId();
+                        $orderquery['payment_type']   = $paygatePaymentType;
 
                         $result = explode("&", $this->paygateHelper->getQueryResult($orderquery));
 
                         $result['PAYMENT_TITLE']       = "PAYGATE_PAYWEB";
                         $result["PAYMENT_METHOD_TYPE"] = $paymentMethodType;
-                        $this->paygateHelper->updatePaymentStatus($order, $result);
+                        // An order here has been unpaid for more than an hour: an error from Payfast Gateway cancels it.
+                        $this->paygateHelper->updatePaymentStatus($order, $result, true);
                     }
                 }
             }

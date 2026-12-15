@@ -9,7 +9,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -52,6 +52,7 @@ use PayGate\PayWeb\Controller\AbstractPaygate;
 use PayGate\PayWeb\Model\Config as PayGateConfig;
 use PayGate\PayWeb\Model\ConfigFactory;
 use PayGate\PayWeb\Model\PayGate;
+use PayGate\PayWeb\Model\ResponseValidator;
 use Psr\Log\LoggerInterface;
 use Magento\Sales\Api\Data\OrderInterface;
 use Magento\Framework\Webapi\Rest\Request;
@@ -62,7 +63,10 @@ use Magento\Framework\App\ObjectManager;
 use PayGate\PayWeb\Model\Config;
 use PayGate\PayWeb\Helper\OrderLock;
 use PayGate\PayWeb\Helper\TransactionRetry;
+use PayGate\PayWeb\Helper\EmailDuplicatePrevention;
+use PayGate\PayWeb\Helper\InvoiceDuplicatePrevention;
 use Magento\Framework\DB\Adapter\DeadlockException;
+use Payfast\PayfastCommon\Gateway\Request\PaymentRequest;
 
 /**
  * Responsible for loading page content.
@@ -135,14 +139,41 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
     private OrderStatusHistoryRepositoryInterface $orderStatusHistoryRepository;
 
     /**
+     * How long after an order was paid the customer's return is still accepted for it, in seconds.
+     */
+    private const PAID_ORDER_RETURN_WINDOW = 1800;
+
+    /**
      * @var OrderLock
      */
     private OrderLock $orderLock;
 
     /**
+     * True when the customer came back to an order the notification has already paid.
+     *
+     * @var bool
+     */
+    private bool $paidOrderReturn = false;
+
+    /**
      * @var TransactionRetry
      */
     private TransactionRetry $transactionRetry;
+
+    /**
+     * @var EmailDuplicatePrevention
+     */
+    private EmailDuplicatePrevention $emailDuplicatePrevention;
+
+    /**
+     * @var InvoiceDuplicatePrevention
+     */
+    private InvoiceDuplicatePrevention $invoiceDuplicatePrevention;
+
+    /**
+     * @var ResponseValidator
+     */
+    private ResponseValidator $responseValidator;
 
     /**
      * @param PageFactory $pageFactory
@@ -178,6 +209,9 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
      * @param OrderStatusHistoryRepositoryInterface $orderStatusHistoryRepository
      * @param OrderLock $orderLock
      * @param TransactionRetry $transactionRetry
+     * @param EmailDuplicatePrevention $emailDuplicatePrevention
+     * @param InvoiceDuplicatePrevention $invoiceDuplicatePrevention
+     * @param ResponseValidator $responseValidator
      */
     public function __construct(
         PageFactory $pageFactory,
@@ -212,7 +246,10 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
         PayGateConfig $paygateconfig,
         OrderStatusHistoryRepositoryInterface $orderStatusHistoryRepository,
         OrderLock $orderLock,
-        TransactionRetry $transactionRetry
+        TransactionRetry $transactionRetry,
+        EmailDuplicatePrevention $emailDuplicatePrevention,
+        InvoiceDuplicatePrevention $invoiceDuplicatePrevention,
+        ResponseValidator $responseValidator
     ) {
         $this->orderModel                   = $orderModel;
         $this->scopeConfigInterface         = $scopeConfigInterface;
@@ -228,6 +265,9 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
         $this->orderStatusHistoryRepository = $orderStatusHistoryRepository;
         $this->orderLock                    = $orderLock;
         $this->transactionRetry             = $transactionRetry;
+        $this->emailDuplicatePrevention     = $emailDuplicatePrevention;
+        $this->invoiceDuplicatePrevention   = $invoiceDuplicatePrevention;
+        $this->responseValidator            = $responseValidator;
 
         parent::__construct(
             $pageFactory,
@@ -263,8 +303,8 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
      */
     public function execute()
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
         $data = $this->request->getPostValue();
 
         $this->_order          = $this->_checkoutSession->getLastRealOrder();
@@ -282,11 +322,6 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
         if (!($this->_order->getId()) || !isset($data['PAY_REQUEST_ID'])) {
             $resultRedirect = $resultRedirectFactory->setPath($cartPath);
         } else {
-            try {
-                $this->notify($data);
-            } catch (Exception $ex) {
-                $this->_logger->error($ex->getMessage());
-            }
 
             $this->pageFactory->create();
             try {
@@ -295,29 +330,42 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
                 $paymentMethodType = $payment->getAdditionalInformation()
                                      ['raw_details_info']["PAYMENT_METHOD_TYPE"] ?? "0";
 
-                $paygateId     = $this->_paymentMethod->getPaygateId();
-                $encryptionKey = $this->_paymentMethod->getEncryptionKey();
-
-                $pay_request_id              = $data['PAY_REQUEST_ID'];
                 $status                      = $data['TRANSACTION_STATUS'] ?? "";
                 $reference                   = $order->getRealOrderId();
                 $checksum                    = $data['CHECKSUM'] ?? "";
                 $data['PAYMENT_TITLE']       = "PAYGATE_PAYWEB";
                 $data["PAYMENT_METHOD_TYPE"] = $paymentMethodType;
 
-                $checksum_source = $paygateId . $pay_request_id . $status . $reference . $encryptionKey;
-                //@codingStandardsIgnoreStart
-                $test_checksum = md5($checksum_source);
-                //@codingStandardsIgnoreEnd
+                $validateChecksum = $this->responseValidator->isValidRedirect($order, $data);
 
-                $validateChecksum = hash_equals($checksum, $test_checksum);
-
-                if ($this->enableLogging === '1') {
-                    $this->_logger->info('Reference @ Success.php: ' . json_encode($reference));
-                    $this->_logger->info('Checksum @ Success.php: ' . json_encode($checksum));
+                try {
+                    $this->notify($data);
+                } catch (Exception $ex) {
+                    $this->_logger->error('Payfast Gateway Redirect: ' . $ex->getMessage());
                 }
 
-                if (!empty($status) && $validateChecksum && $this->processOrder($order, $status, $data)) {
+                if ($this->enableLogging === '1') {
+                    $this->_logger->info('Payfast Gateway Redirect: reference: ' . json_encode($reference));
+                    $this->_logger->info('Payfast Gateway Redirect: checksum: ' . json_encode($checksum));
+                    $this->_logger->info(
+                        'Payfast Gateway Redirect: checksum valid [' . ($validateChecksum ? 'yes' : 'no') . ']'
+                    );
+                }
+
+                if ($this->paidOrderReturn) {
+                    // The notification paid this order before the customer came back, so nothing is left to process.
+                    // The customer's session is only given the order once the checksum proves Payfast Gateway sent them here.
+                    if ($validateChecksum) {
+                        $this->_logger->info(
+                            'Payfast Gateway Redirect: order ID ' . $order->getId() . ': customer returned to an order already paid.'
+                        );
+                        $this->adoptOrder($order);
+                        $this->loginCustomer($order);
+                        $resultRedirect = $resultRedirectFactory->setPath($successPath);
+                    } else {
+                        $resultRedirect = $resultRedirectFactory->setPath($cartPath);
+                    }
+                } elseif (!empty($status) && $validateChecksum && $this->processOrder($order, $status, $data)) {
                     $this->loginCustomer($order);
                     $resultRedirect = $resultRedirectFactory->setPath($successPath);
                 } elseif ($validateChecksum) {
@@ -330,7 +378,7 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
                 // Save Transaction Response
                 $this->createTransaction($order, $data);
                 $this->_logger->error($pre . $e->getMessage());
-                $this->messageManager->addExceptionMessage($e, __('We can\'t start Paygate Checkout.'));
+                $this->messageManager->addExceptionMessage($e, __('We can\'t start Payfast Checkout.'));
                 $resultRedirect = $resultRedirectFactory->setPath($cartPath);
             }
         }
@@ -377,14 +425,15 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
         // Check if order is already being processed
         if ($this->orderLock->isLocked($orderId)) {
             $this->_logger->info(
-                "OrderID {$orderId} - ALREADY BEING PROCESSED BY ANOTHER INSTANCE - WAITING"
+                "Payfast Gateway Redirect: order ID {$orderId}: already being processed by another instance, waiting."
             );
 
             // Wait for lock to be released
             if (!$this->orderLock->waitForLockRelease($orderId, 10)) {
                 $this->_logger->warning(
-                    "OrderID {$orderId} - TIMEOUT WAITING FOR LOCK RELEASE"
+                    "Payfast Gateway Redirect: order ID {$orderId}: timed out waiting for the lock to be released."
                 );
+
                 return false;
             }
 
@@ -392,8 +441,9 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
             $order = $this->orderRepository->get($orderId);
             if ($order->getData('payweb_payment_processed') == 1) {
                 $this->_logger->info(
-                    "OrderID {$orderId} - ALREADY PROCESSED (AFTER LOCK WAIT) - SKIPPING"
+                    "Payfast Gateway Redirect: order ID {$orderId}: already processed (after waiting for the lock), skipped."
                 );
+
                 return true;
             }
         }
@@ -401,8 +451,9 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
         // Acquire lock for order processing
         if (!$this->orderLock->acquireLock($orderId)) {
             $this->_logger->info(
-                "OrderID {$orderId} - UNABLE TO ACQUIRE LOCK - SKIPPING"
+                "Payfast Gateway Redirect: order ID {$orderId}: could not get the lock, skipped."
             );
+
             return false;
         }
 
@@ -411,196 +462,192 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
                 'ipn_method'
             ) != '0' && $order->getData('payweb_payment_processed') != 1;
 
-        $this->_logger->info(
-            'Success.php - OrderID: ' . $order->getId() . ' - IPN Method: ' . $this->_paymentMethod->getConfigData(
-                'ipn_method'
-            ) . ' - Flag: ' . ($order->getData(
-                'payweb_payment_processed'
-            ) ?: '0') . ' - CanProcess: ' . ($canProcessThisOrder ? 'YES' : 'NO')
-        );
+            $this->_logger->info(
+                'Payfast Gateway Redirect: order ID ' . $order->getId() . ': IPN method ' . $this->_paymentMethod->getConfigData(
+                    'ipn_method'
+                ) . ', processed flag ' . ($order->getData(
+                    'payweb_payment_processed'
+                ) ?: '0') . ', can process: ' . ($canProcessThisOrder ? 'yes' : 'no') . '.'
+            );
 
-        switch ($status) {
-            case 1:
-                // Check if order process by IPN or Redirect
-                if ($canProcessThisOrder) {
-                    $this->_logger->info(
-                        'Success.php - OrderID: ' . $order->getId(
-                        ) . ' - Processing order (setting flag and updating status)'
-                    );
-                    $order->setData('payweb_payment_processed', 1);
-
-                    // Use transaction retry helper for order save
-                    $this->transactionRetry->retryOrderSave($order, function($reloadedOrder) {
-                        $reloadedOrder->setData('payweb_payment_processed', 1);
-                    });
-                    $status = Order::STATE_PROCESSING;
-                    $state  = Order::STATE_PROCESSING;
-                    if ($this->getConfigData('successful_order_status') != "") {
-                        $status = $this->getConfigData('successful_order_status');
-                    }
-
-                    if ($this->getConfigData('successful_order_state') != "") {
-                        $state = $this->getConfigData('successful_order_state');
-                    }
-
-                    // Capture invoice when payment is successful
-                    $invoice = $this->_invoiceService->prepareInvoice($order);
-                    $invoice->setRequestedCaptureCase(Invoice::CAPTURE_ONLINE);
-                    $invoice->register();
-
-                    // Save the invoice to the order
-                    $transaction = $this->transactionModel
-                        ->addObject($invoice)
-                        ->addObject($invoice->getOrder());
-
-                    $transaction->save();
-
-                    // Magento\Sales\Model\Order\Email\Sender\InvoiceSender
-                    $send_invoice_email = $this->getConfigData('invoice_email');
-                    if ($send_invoice_email != '0') {
-                        $this->invoiceSender->send($invoice);
-                        // Add status history comment
-                        $history = $order->addCommentToStatusHistory(
-                            __('Notified customer about order #%1.', $order->getId())
-                        );
-                        $history->setIsCustomerNotified(true);
-
-                        try {
-                            // Save the status history
-                            $this->orderStatusHistoryRepository->save($history);
-
-                            // Save the order with retry logic
-                            $this->transactionRetry->retryOrderSave($order);
-                        } catch (LocalizedException $e) {
-                            // Handle any exceptions during the save process
-                            $this->_logger->error('Order save error: ' . $e->getMessage());
-                        }
-                    }
-
-                    // Save Transaction Response
-                    $this->createTransaction($order, $data);
-                    $order->setState($state)->setStatus($status);
-
-                    // Use transaction retry helper for order save
-                    $this->transactionRetry->retryOrderSave($order, function($reloadedOrder) use ($state, $status) {
-                        $reloadedOrder->setState($state)->setStatus($status);
-                    });
-
-                    if ($this->enableLogging === '1') {
-                        $this->_logger->info('Order #' . $order->getId() . ' Saved @ Success.php');
-                    }
-
-                    $order_successful_email = $this->getConfigData('order_email');
-                    if ($order_successful_email != '0') {
-                        $paywebEmailSent = $order->getData('payweb_order_email_sent');
-                        if (!$order->getEmailSent() && !$paywebEmailSent) {
-                            $this->orderSender->send($order);
-                            // Set custom flag to prevent duplicate emails
-                            $order->setData('payweb_order_email_sent', 1);
-                            $history = $order->addCommentToStatusHistory(
-                                __('Notified customer about order #%1.', $order->getId())
+            switch ($status) {
+                case 1:
+                    // Check if order process by IPN or Redirect
+                    if ($canProcessThisOrder) {
+                        // Prevent reactivation of cancelled/declined orders
+                        if ($order->getState() == Order::STATE_CANCELED) {
+                            $this->_logger->info(
+                                'Payfast Gateway Redirect: order ID ' . $order->getId() .
+                                ': order is cancelled, not reactivated.'
                             );
-                            $history->setIsCustomerNotified(true);
+                            $success = true;
+                            break;
+                        }
+                        $this->_logger->info(
+                            'Payfast Gateway Redirect: order ID ' . $order->getId(
+                            ) . ': processing the order (setting the flag and updating the status).'
+                        );
+                        $order->setData('payweb_payment_processed', 1);
 
-                            try {
-                                // Save the status history
-                                $this->orderStatusHistoryRepository->save($history);
+                        // Use transaction retry helper for order save
+                        $this->transactionRetry->retryOrderSave($order, function ($reloadedOrder) {
+                            $reloadedOrder->setData('payweb_payment_processed', 1);
+                        });
+                        $status = Order::STATE_PROCESSING;
+                        $state  = Order::STATE_PROCESSING;
+                        if ($this->getConfigData('successful_order_status') != "") {
+                            $status = $this->getConfigData('successful_order_status');
+                        }
 
-                                // Save the order with retry logic
-                                $this->transactionRetry->retryOrderSave($order, function($reloadedOrder) {
-                                    $reloadedOrder->setData('payweb_order_email_sent', 1);
-                                });
+                        if ($this->getConfigData('successful_order_state') != "") {
+                            $state = $this->getConfigData('successful_order_state');
+                        }
 
-                                if ($this->enableLogging === '1') {
-                                    $this->_logger->info(
-                                        'Order email sent for order #' . $order->getId() . ' from Success.php'
+                        // Capture invoice when payment is successful using duplicate prevention
+                        $invoice = $this->invoiceDuplicatePrevention->createAndCaptureInvoice($order, 'Redirect');
+
+                        if ($invoice) {
+                            // Reload order to get updated data with invoice
+                            $order = $this->orderRepository->get($order->getId());
+
+                            // Magento\Sales\Model\Order\Email\Sender\InvoiceSender
+                            $send_invoice_email = $this->getConfigData('invoice_email');
+                            if ($send_invoice_email != '0') {
+                                try {
+                                    $this->emailDuplicatePrevention->sendInvoiceEmail(
+                                        $invoice,
+                                        $order,
+                                        $this->invoiceSender,
+                                        false,
+                                        'Redirect'
                                     );
+                                } catch (\Exception $e) {
+                                    $this->_logger->error('Payfast Gateway Redirect: invoice email error: ' . $e->getMessage());
                                 }
-                            } catch (LocalizedException $e) {
-                                // Handle any exceptions during the save process
-                                $this->_logger->error('Order save error: ' . $e->getMessage());
-                            }
-                        } else {
-                            if ($this->enableLogging === '1') {
-                                $this->_logger->info(
-                                    'Order email already sent for order #' . $order->getId(
-                                    ) . ', skipping in Success.php (EmailSent: ' . ($order->getEmailSent(
-                                    ) ? 'YES' : 'NO') . ', PaywebEmailSent: ' . ($paywebEmailSent ? 'YES' : 'NO') . ')'
-                                );
                             }
                         }
+
+                        // Save Transaction Response
+                        $this->createTransaction($order, $data);
+                        $order->setState($state)->setStatus($status);
+
+                        // Use transaction retry helper for order save
+                        $this->transactionRetry->retryOrderSave(
+                            $order,
+                            function ($reloadedOrder) use ($state, $status) {
+                                $reloadedOrder->setState($state)->setStatus($status);
+                            }
+                        );
+
+                        if ($this->enableLogging === '1') {
+                            $this->_logger->info('Payfast Gateway Redirect: order ID ' . $order->getId() . ': saved.');
+                        }
+
+                        $order_successful_email = $this->getConfigData('order_email');
+                        if ($order_successful_email != '0') {
+                            try {
+                                $this->emailDuplicatePrevention->sendOrderEmail(
+                                    $order,
+                                    $this->orderSender,
+                                    false,
+                                    'Redirect'
+                                );
+                            } catch (\Exception $e) {
+                                $this->_logger->error('Payfast Gateway Redirect: order email error: ' . $e->getMessage());
+                            }
+                        }
+                    } else {
+                        $this->_logger->info(
+                            'Payfast Gateway Redirect: order ID ' . $order->getId(
+                            ) . ': already processed by the notification or flagged, skipped.'
+                        );
                     }
-                } else {
-                    $this->_logger->info(
-                        'Success.php - OrderID: ' . $order->getId(
-                        ) . ' - SKIPPED: Order already processed by IPN or flag set'
-                    );
-                }
 
-                $success = true;
-                break;
-            case 2:
-                // Save Transaction Response
-                $this->messageManager->addNoticeMessage('Transaction has been declined.');
-                $this->_checkoutSession->restoreQuote();
-                if ($canProcessThisOrder) {
-                    $order->setData('payweb_payment_processed', 1);
+                    $success = true;
+                    break;
+                case 2:
+                    // Save Transaction Response
+                    $this->messageManager->addNoticeMessage('Transaction has been declined.');
+                    $this->_checkoutSession->restoreQuote();
+                    if ($canProcessThisOrder) {
+                        $order->setData('payweb_payment_processed', 1);
 
-                    // Use transaction retry helper for order save
-                    $this->transactionRetry->retryOrderSave($order, function($reloadedOrder) {
-                        $reloadedOrder->setData('payweb_payment_processed', 1);
-                    });
+                        // Use transaction retry helper for order save
+                        $this->transactionRetry->retryOrderSave($order, function ($reloadedOrder) {
+                            $reloadedOrder->setData('payweb_payment_processed', 1);
+                        });
 
-                    $this->createTransaction($order, $data);
-                    $order->cancel();
-                    $history = $order->addCommentToStatusHistory(
-                        __(
-                            'Redirect Response, update order.'
-                        )
-                    );
-                    $this->orderStatusHistoryRepository->save($history);
+                        $this->createTransaction($order, $data);
 
-                    // Use transaction retry helper for final order save
-                    $this->transactionRetry->retryOrderSave($order);
+                        $payment = $order->getPayment();
+                        $payment->setTransactionId($data['PAY_REQUEST_ID'] ?? '');
+                        $payment->setIsTransactionClosed(1);
+                        $payment->setLastTransId($data['PAY_REQUEST_ID'] ?? '');
+                        $payment->setAdditionalInformation(
+                            \Magento\Sales\Model\Order\Payment\Transaction::RAW_DETAILS,
+                            (array)$data
+                        );
 
-                    if ($this->enableLogging === '1') {
-                        $this->_logger->info('Order #' . $order->getId() . ' Declined @ Success.php');
+                        $order->cancel();
+                        $history = $order->addCommentToStatusHistory(
+                            __(
+                                'Payfast Gateway Redirect: Transaction declined. Order cancelled.'
+                            )
+                        );
+                        $history->setIsCustomerNotified(false);
+                        $this->orderStatusHistoryRepository->save($history);
+
+                        // Use transaction retry helper for final order save
+                        $this->transactionRetry->retryOrderSave($order);
+
+                        if ($this->enableLogging === '1') {
+                            $this->_logger->info('Payfast Gateway Redirect: order ID ' . $order->getId() . ': declined.');
+                        }
                     }
-                }
-                break;
-            default:
-                $this->messageManager->addNoticeMessage('Transaction has been cancelled');
-                $this->_checkoutSession->restoreQuote();
-                if ($canProcessThisOrder) {
-                    $order->setData('payweb_payment_processed', 1);
+                    break;
+                default:
+                    $this->messageManager->addNoticeMessage('Transaction has been cancelled');
+                    $this->_checkoutSession->restoreQuote();
+                    if ($canProcessThisOrder) {
+                        $order->setData('payweb_payment_processed', 1);
 
-                    // Use transaction retry helper for order save
-                    $this->transactionRetry->retryOrderSave($order, function($reloadedOrder) {
-                        $reloadedOrder->setData('payweb_payment_processed', 1);
-                    });
+                        // Use transaction retry helper for order save
+                        $this->transactionRetry->retryOrderSave($order, function ($reloadedOrder) {
+                            $reloadedOrder->setData('payweb_payment_processed', 1);
+                        });
 
-                    $this->createTransaction($order, $data);
-                    $order->cancel();
-                    $history = $order->addCommentToStatusHistory(
-                        __(
-                            'Redirect Response, update order.'
-                        )
-                    );
-                    $this->orderStatusHistoryRepository->save($history);
+                        $this->createTransaction($order, $data);
 
-                    // Use transaction retry helper for final order save
-                    $this->transactionRetry->retryOrderSave($order);
+                        $payment = $order->getPayment();
+                        $payment->setTransactionId($data['PAY_REQUEST_ID'] ?? '');
+                        $payment->setIsTransactionClosed(1);
+                        $payment->setLastTransId($data['PAY_REQUEST_ID'] ?? '');
+                        $payment->setAdditionalInformation(
+                            \Magento\Sales\Model\Order\Payment\Transaction::RAW_DETAILS,
+                            (array)$data
+                        );
 
-                    if ($this->enableLogging === '1') {
-                        $this->_logger->info('Order #' . $order->getId() . ' Cancelled @ Success.php');
+                        $order->cancel();
+                        $history = $order->addCommentToStatusHistory(
+                            __(
+                                'Payfast Gateway Redirect: Transaction cancelled. Order cancelled.'
+                            )
+                        );
+                        $history->setIsCustomerNotified(false);
+                        $this->orderStatusHistoryRepository->save($history);
+
+                        // Use transaction retry helper for final order save
+                        $this->transactionRetry->retryOrderSave($order);
+
+                        if ($this->enableLogging === '1') {
+                            $this->_logger->info('Payfast Gateway Redirect: order ID ' . $order->getId() . ': cancelled.');
+                        }
                     }
-                }
-                break;
-        }
-
+                    break;
+            }
         } catch (\Exception $e) {
             $this->_logger->error(
-                "Error processing order {$orderId}: " . $e->getMessage(),
+                "Payfast Gateway Redirect: order ID {$orderId}: error processing the order: " . $e->getMessage(),
                 ['exception' => $e]
             );
             throw $e;
@@ -612,7 +659,7 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
     }
 
     /**
-     * Notify Paygate
+     * Notify Payfast Gateway
      *
      * @param array $data
      *
@@ -622,32 +669,21 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
     {
         $order = $this->_order;
 
-        $paygateId     = $this->_paymentMethod->getPaygateId();
-        $encryptionKey = $this->_paymentMethod->getEncryptionKey();
+        $paygatePaymentType = $order->getPayment()?->getAdditionalInformation('paygate-payment-type') ?? 'CC';
+        $credentials        = $this->_paygateconfig->getTerminalCredentials(
+            $paygatePaymentType,
+            $order->getStoreId()
+        );
+        $paygateId          = $credentials['terminal_id'] ?? '';
+        $encryptionKey      = $credentials['encryption_key'] ?? '';
 
-        $data = [
-            'PAYGATE_ID'     => $paygateId,
-            'PAY_REQUEST_ID' => $data['PAY_REQUEST_ID'],
-            'REFERENCE'      => $order->getRealOrderId(),
-        ];
+        $paymentRequest = new PaymentRequest($paygateId, $encryptionKey);
+        $response       = $paymentRequest->query(
+            $data['PAY_REQUEST_ID'],
+            $this->responseValidator->getQueryReference($order)
+        );
 
-        //@codingStandardsIgnoreStart
-        $checksum = md5(implode('', $data) . $encryptionKey);
-        //@codingStandardsIgnoreEnd
-
-        $data['CHECKSUM'] = $checksum;
-        $fieldsString     = http_build_query($data);
-
-        // Open connection
-        $response = $this->httpClient->post('https://secure.paygate.co.za/payweb3/query.trans', [
-            'headers' => [
-                'Content-Type' => 'application/x-www-form-urlencoded',
-            ],
-            'body'    => $fieldsString,
-        ]);
-
-        $responseBody = $response->getBody()->getContents();
-        $this->uriHandler->setQuery($responseBody);
+        $this->uriHandler->setQuery($response);
 
         $responseArray = $this->uriHandler->getQueryAsArray();
 
@@ -676,13 +712,79 @@ class Success extends AbstractPaygate implements RedirectLoginInterface
      */
     public function setlastOrderDetails(): void
     {
-        $orderId      = $this->request->getParam('gid');
-        $this->_order = $this->getOrderByIncrementId($orderId);
-        $order        = $this->_order;
+        $orderId = (int)$this->request->getParam('gid');
+        $order   = $this->getOrderByIncrementId($orderId);
+
+        if (!$order->getId() || $order->getPayment()?->getMethod() !== 'paygate') {
+            $this->_logger->warning('Payfast Gateway Redirect: order #' . $orderId . ': redirect rejected.');
+            return;
+        }
+
+        // An order still awaiting payment is adopted as before
+        if ($order->getState() === Order::STATE_PENDING_PAYMENT) {
+            $this->_order = $order;
+            $this->adoptOrder($order);
+            return;
+        }
+
+        // Payfast Gateway's notification and the customer leave Payfast Gateway at about the same time. When the notification is
+        // processed first the order is already paid here: accept the return, but leave the session alone until
+        // execute() has validated the checksum.
+        if ($this->isReturnToPaidOrder($order)) {
+            $this->_order          = $order;
+            $this->paidOrderReturn = true;
+            return;
+        }
+
+        $this->_logger->warning('Payfast Gateway Redirect: order #' . $orderId . ': redirect rejected.');
+    }
+
+    /**
+     * Whether this request is the customer's return for an approved payment that has already paid the order
+     *
+     * Everything that can be checked before the checksum: the return reports an approved payment, the order is in a
+     * paid state, the request id is the one kept on the order, and the order was paid a short while ago.
+     *
+     * @param Order $order
+     *
+     * @return bool
+     */
+    private function isReturnToPaidOrder(Order $order): bool
+    {
+        $data = (array)$this->request->getPostValue();
+
+        if ((int)($data['TRANSACTION_STATUS'] ?? 0) !== 1
+            || !in_array($order->getState(), [Order::STATE_PROCESSING, Order::STATE_COMPLETE], true)
+        ) {
+            return false;
+        }
+
+        $requestId = (string)($data['PAY_REQUEST_ID'] ?? '');
+        $recorded  = (string)$order->getPayment()?->getLastTransId();
+        if ($requestId === '' || $recorded === '' || !hash_equals($recorded, $requestId)) {
+            return false;
+        }
+
+        $invoice = $order->getInvoiceCollection()->getFirstItem();
+        $paidAt  = $invoice->getId() ? strtotime((string)$invoice->getCreatedAt() . ' UTC') : false;
+
+        return $paidAt !== false && (time() - $paidAt) <= self::PAID_ORDER_RETURN_WINDOW;
+    }
+
+    /**
+     * Makes the order the checkout session's last order, which the success page shows
+     *
+     * @param Order $order
+     *
+     * @return void
+     * @noinspection PhpUndefinedMethodInspection
+     */
+    private function adoptOrder(Order $order): void
+    {
         $this->_checkoutSession->setData('last_order_id', $order->getId());
         $this->_checkoutSession->setData('last_success_quote_id', $order->getQuoteId());
         $this->_checkoutSession->setData('last_quote_id', $order->getQuoteId());
-        $this->_checkoutSession->setData('last_real_order_id', $orderId);
+        $this->_checkoutSession->setData('last_real_order_id', $order->getIncrementId());
     }
 
     /**

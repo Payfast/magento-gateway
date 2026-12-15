@@ -5,7 +5,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -123,7 +123,7 @@ class Index implements HttpGetActionInterface, CsrfAwareActionInterface
      */
     public function execute()
     {
-        $pre = __METHOD__ . " : ";
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
 
         $page_object = $this->pageFactory->create();
 
@@ -138,7 +138,7 @@ class Index implements HttpGetActionInterface, CsrfAwareActionInterface
             return $resultRedirect->setPath(self::CART_URL);
         } catch (Exception $e) {
             $this->logger->error($pre . $e->getMessage());
-            $this->messageManager->addExceptionMessage($e, __('We can\'t start PayGate Checkout.'));
+            $this->messageManager->addExceptionMessage($e, __('We can\'t start Payfast Checkout.'));
 
             return $resultRedirect->setPath(self::CART_URL);
         }
@@ -149,7 +149,7 @@ class Index implements HttpGetActionInterface, CsrfAwareActionInterface
 
         $formData = $block->getFormData();
         if (isset($formData["error"])) {
-            $this->logger->error("We can\'t start Paygate Checkout.");
+            $this->logger->error("Payfast Gateway Redirect: We can't start Payfast Checkout. Error code: " . $formData["error"]);
             $this->messageManager->addErrorMessage(__('Error code: ' . $formData["error"]));
 
             return $resultRedirect->setPath(self::CART_URL);
@@ -167,8 +167,8 @@ class Index implements HttpGetActionInterface, CsrfAwareActionInterface
      */
     protected function _initCheckout()
     {
-        $pre = __METHOD__ . " : ";
-        $this->logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->logger->debug($pre . 'start');
         $this->order = $this->checkoutSession->getLastRealOrder();
 
         if (!$this->order->getId()) {
@@ -195,7 +195,7 @@ class Index implements HttpGetActionInterface, CsrfAwareActionInterface
             $this->quoteRepository->save($quote);
         }
 
-        $this->logger->debug($pre . 'eof');
+        $this->logger->debug($pre . 'end');
     }
 
     /**

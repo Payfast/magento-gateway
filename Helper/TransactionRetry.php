@@ -1,7 +1,7 @@
 <?php
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -19,7 +19,7 @@ use Psr\Log\LoggerInterface;
 class TransactionRetry
 {
     private const MAX_RETRY_ATTEMPTS = 3;
-    private const BASE_RETRY_DELAY = 100000; // 100ms in microseconds
+    private const BASE_RETRY_DELAY   = 100000; // 100ms in microseconds
 
     private LoggerInterface $logger;
     private OrderRepositoryInterface $orderRepository;
@@ -37,6 +37,7 @@ class TransactionRetry
      *
      * @param Order $order
      * @param callable|null $preReloadCallback Optional callback to execute before order reload
+     *
      * @throws LocalizedException
      */
     public function retryOrderSave(Order $order, ?callable $preReloadCallback = null): void
@@ -49,7 +50,7 @@ class TransactionRetry
                 $this->orderRepository->save($order);
 
                 if ($attempt > 0) {
-                    $this->logger->info("Order {$orderId} saved successfully after {$attempt} retry attempts");
+                    $this->logger->info("Payfast Gateway Save: order {$orderId} saved successfully after {$attempt} retry attempts");
                 }
 
                 return; // Success, exit the retry loop
@@ -59,7 +60,7 @@ class TransactionRetry
 
                 if ($attempt >= self::MAX_RETRY_ATTEMPTS) {
                     $this->logger->critical(
-                        "Max deadlock retry attempts ({$attempt}) exceeded for order: {$orderId}",
+                        "Payfast Gateway Save: max deadlock retry attempts ({$attempt}) exceeded for order: {$orderId}",
                         ['exception' => $e]
                     );
                     throw new LocalizedException(
@@ -72,7 +73,7 @@ class TransactionRetry
                 usleep($delay);
 
                 $this->logger->info(
-                    "Deadlock detected, retrying order save. Attempt: {$attempt} for order: {$orderId}"
+                    "Payfast Gateway Save: deadlock detected, retrying order save. Attempt: {$attempt} for order: {$orderId}"
                 );
 
                 // Reload the order to get fresh data
@@ -82,11 +83,10 @@ class TransactionRetry
                 if ($preReloadCallback && is_callable($preReloadCallback)) {
                     $preReloadCallback($order);
                 }
-
             } catch (\Exception $e) {
                 // For non-deadlock exceptions, don't retry
                 $this->logger->critical(
-                    "Non-deadlock exception in order processing: {$e->getMessage()}",
+                    "Payfast Gateway Save: non-deadlock exception in order processing: {$e->getMessage()}",
                     ['exception' => $e, 'order_id' => $orderId]
                 );
                 throw $e;
@@ -100,11 +100,15 @@ class TransactionRetry
      * @param callable $callback
      * @param array $args
      * @param string $operation Description of the operation
+     *
      * @return mixed
      * @throws LocalizedException
      */
-    public function retryOperation(callable $callback, array $args = [], string $operation = 'database operation'): mixed
-    {
+    public function retryOperation(
+        callable $callback,
+        array $args = [],
+        string $operation = 'database operation'
+    ): mixed {
         $attempt = 0;
 
         while ($attempt < self::MAX_RETRY_ATTEMPTS) {
@@ -112,7 +116,7 @@ class TransactionRetry
                 $result = call_user_func_array($callback, $args);
 
                 if ($attempt > 0) {
-                    $this->logger->info("'{$operation}' completed successfully after {$attempt} retry attempts");
+                    $this->logger->info("Payfast Gateway Save: '{$operation}' completed successfully after {$attempt} retry attempts");
                 }
 
                 return $result; // Success, return result
@@ -122,7 +126,7 @@ class TransactionRetry
 
                 if ($attempt >= self::MAX_RETRY_ATTEMPTS) {
                     $this->logger->critical(
-                        "Max deadlock retry attempts ({$attempt}) exceeded for operation: {$operation}",
+                        "Payfast Gateway Save: max deadlock retry attempts ({$attempt}) exceeded for operation: {$operation}",
                         ['exception' => $e]
                     );
                     throw new LocalizedException(
@@ -134,12 +138,11 @@ class TransactionRetry
                 $delay = self::BASE_RETRY_DELAY * pow(2, $attempt - 1) + rand(0, 50000);
                 usleep($delay);
 
-                $this->logger->info("Deadlock detected, retrying '{$operation}'. Attempt: {$attempt}");
-
+                $this->logger->info("Payfast Gateway Save: deadlock detected, retrying '{$operation}'. Attempt: {$attempt}");
             } catch (\Exception $e) {
                 // For non-deadlock exceptions, don't retry
                 $this->logger->critical(
-                    "Non-deadlock exception in '{$operation}': {$e->getMessage()}",
+                    "Payfast Gateway Save: non-deadlock exception in '{$operation}': {$e->getMessage()}",
                     ['exception' => $e]
                 );
                 throw $e;

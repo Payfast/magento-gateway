@@ -9,7 +9,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -29,6 +29,7 @@ use PayGate\PayWeb\Helper\Data;
 use PayGate\PayWeb\Model\PayGate as PayGateModel;
 use Laminas\Uri\Uri;
 use Magento\Quote\Api\CartRepositoryInterface;
+use Payfast\PayfastCommon\Gateway\Request\PaymentRequest;
 
 class PayWeb implements PayWebApiInterface
 {
@@ -67,7 +68,7 @@ class PayWeb implements PayWebApiInterface
     /**
      * @var PayGateModel
      */
-    protected PayGateOrig $_paygatemodel;
+    protected PayGateModel $_paygatemodel;
 
     /**
      * @var PayGate\PayWeb\Helper\Data|Data
@@ -127,7 +128,7 @@ class PayWeb implements PayWebApiInterface
     }
 
     /**
-     * This is where we compile data posted by the form to Paygate
+     * This is where we compile data posted by the form to Payfast Gateway
      *
      * @param int $customerId
      * @param int $order_id
@@ -137,18 +138,20 @@ class PayWeb implements PayWebApiInterface
      */
     public function getStandardCheckoutFormFields(int $customerId, int $order_id): array
     {
-        $paygateModel  = $this->_paygatemodel;
-        $encryptionKey = $paygateModel->getEncryptionKey();
-        $order         = $paygateModel->getOrderByOrderId($order_id);
+        $paygateModel = $this->_paygatemodel;
+        $order        = $paygateModel->getOrderByOrderId($order_id);
+
+        $paymentType = $order->getPayment()?->getAdditionalInformation('paygate-payment-type') ?? 'CC';
+
+        $credentials   = $paygateModel->getTerminalCredentials($paymentType, $order->getStoreId());
+        $paygateId     = $credentials['terminal_id'];
+        $encryptionKey = $credentials['encryption_key'];
 
         $return_url = "api";
-        $fields     = $paygateModel->prepareFields($order, $return_url);
+        $fields     = $paygateModel->prepareFields($order, $return_url, $paygateId);
 
-        //@codingStandardsIgnoreStart
-        $fields['CHECKSUM'] = md5(implode('', $fields) . $encryptionKey);
-        //@codingStandardsIgnoreEnd
-
-        $response = $paygateModel->guzzlePost('https://secure.paygate.co.za/payweb3/initiate.trans', $fields);
+        $paymentRequest = new PaymentRequest($paygateId, $encryptionKey);
+        $response       = $paymentRequest->initiate($fields);
 
         $this->uriHandler->setQuery($response);
 
@@ -161,6 +164,8 @@ class PayWeb implements PayWebApiInterface
             ];
         } else {
             $result['PAYMENT_TITLE'] = "PAYGATE_PAYWEB";
+            // Kept for the queries made later, which must name the reference the payment was started with
+            $order->getPayment()?->setAdditionalInformation(ResponseValidator::REFERENCE_KEY, $fields['REFERENCE']);
             $this->_PaygateHelper->createTransaction($order, $result);
             if (!str_contains($response, "ERROR")) {
                 $processData = [
@@ -170,6 +175,6 @@ class PayWeb implements PayWebApiInterface
             }
         }
 
-        return ($processData);
+        return $processData;
     }
 }

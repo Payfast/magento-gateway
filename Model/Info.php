@@ -2,7 +2,7 @@
 /** @noinspection PhpUnused */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -14,10 +14,10 @@
 namespace PayGate\PayWeb\Model;
 
 /**
- * Paygate payment information model
+ * Payfast Gateway payment information model
  *
- * Aware of all Paygate payment methods
- * Collects and provides access to Paygate-specific payment data
+ * Aware of all Payfast Gateway payment methods
+ * Collects and provides access to Payfast Gateway-specific payment data
  * Provides business logic information about payment flow
  */
 class Info
@@ -35,6 +35,6 @@ class Info
         $label       = '';
         $outputValue = implode(', ', (array)$value);
 
-        return sprintf('#%s%s', $outputValue, $outputValue == $label ? '' : ': ' . $label);
+        return sprintf('#%s%s', $outputValue, $outputValue === $label ? '' : ': ' . $label);
     }
 }

@@ -5,7 +5,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -19,7 +19,7 @@ use Magento\Framework\App\Helper\Context;
 use Psr\Log\LoggerInterface;
 
 /**
- * Paygate Data helper
+ * Payfast Gateway Data helper
  */
 class Cron extends AbstractHelper
 {

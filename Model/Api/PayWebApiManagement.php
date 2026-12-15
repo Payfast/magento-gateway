@@ -5,7 +5,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -17,8 +17,6 @@ namespace PayGate\PayWeb\Model\Api;
 use Magento\Framework\Exception\LocalizedException;
 use PayGate\PayWeb\Api\PayWebApiManagementInterface;
 use PayGate\PayWeb\Model\PayWeb;
-use Magento\Framework\Controller\Result\JsonFactory;
-use Magento\Framework\Controller\Result\Json;
 
 class PayWebApiManagement implements PayWebApiManagementInterface
 {
@@ -34,55 +32,38 @@ class PayWebApiManagement implements PayWebApiManagementInterface
      * @var PayWeb
      */
     private PayWeb $_payweb;
-    /**
-     * @var JsonFactory
-     */
-    private JsonFactory $jsonFactory;
 
     /**
      * @param PayWeb $payweb
-     * @param JsonFactory $jsonFactory
      */
     public function __construct(
-        PayWeb $payweb,
-        JsonFactory $jsonFactory
+        PayWeb $payweb
     ) {
-        $this->_payweb     = $payweb;
-        $this->jsonFactory = $jsonFactory;
+        $this->_payweb = $payweb;
     }
 
     /**
-     * Get test Api data.
+     * Start the Payfast Gateway payment for an order placed through the API.
      *
-     * @param int $id Left-hand operand.
-     * @param int $quote_id Right-hand operand.
+     * @param int $id The customer id.
+     * @param int $quote_id The order id.
      *
-     * @return Json
+     * @return string JSON: PAY_REQUEST_ID and CHECKSUM, or error and status 0
      * @api
      */
-    public function getApiData(int $id, int $quote_id): Json
+    public function getApiData(int $id, int $quote_id): string
     {
-        $jsonResult = $this->jsonFactory->create();
         try {
-            $model = $this->_payweb;
-
-            $result = $model->getStandardCheckoutFormFields($id, $quote_id);
+            $result = $this->_payweb->getStandardCheckoutFormFields($id, $quote_id);
             if (isset($result['ERROR_CODE'])) {
-                $returnArray['error']  = $result['ERROR_CODE'];
-                $returnArray['status'] = 0;
+                $returnArray = ['error' => $result['ERROR_CODE'], 'status' => 0];
             } else {
                 $returnArray = $result;
             }
-
-            $jsonResult->setData(json_encode($returnArray));
-
-            return $jsonResult;
         } catch (LocalizedException $e) {
-            $returnArray['error']  = $e->getMessage();
-            $returnArray['status'] = 0;
-            $jsonResult->setData(json_encode($returnArray));
-
-            return $jsonResult;
+            $returnArray = ['error' => $e->getMessage(), 'status' => 0];
         }
+
+        return (string)json_encode($returnArray);
     }
 }

@@ -1,7 +1,7 @@
 // noinspection JSCheckFunctionSignatures
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -11,22 +11,15 @@
 /*global define*/
 define(
   [
-    'uiComponent',
-    'Magento_Checkout/js/model/payment/renderer-list'
+    'uiComponent'
   ],
-  function (Component,
-    rendererList
-  ) {
+  function (Component) {
     'use strict'
 
-    rendererList.push(
-      {
-        type: 'paygate',
-        component: 'PayGate_PayWeb/js/view/payment/method-renderer/paygate-method'
-      }
-    )
     /**
-     * Add view logic here if needed
+     * The Payfast renderer is registered in js/model/payment/renderer-list-mixin.js, so it is there before the
+     * checkout draws its payment methods. This component stays as the place the checkout layout hangs the method's
+     * settings on.
      */
     return Component.extend({})
   }

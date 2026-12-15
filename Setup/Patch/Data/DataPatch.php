@@ -28,7 +28,7 @@ class DataPatch implements DataPatchInterface
     }
 
     /**
-     * Apply Data Patch for PayWeb custom order attributes
+     * Apply Data Patch for Payfast Gateway custom order attributes
      *
      * @return void
      */

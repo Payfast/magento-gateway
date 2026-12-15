@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -14,18 +14,19 @@
     <default>
         <payment>
             <paygate>
-                <active>1</active>
-                <title>Paygate</title>
+                <active>0</active>
+                <title>Payfast</title>
                 <paygate_id>10011072130</paygate_id>
                 <encryption_key>secret</encryption_key>
                 <test_mode>1</test_mode>
                 <ipn_method>0</ipn_method>
-                <instructions>Pay via Paygate</instructions>
+                <instructions>Pay via Payfast</instructions>
                 <order_email>1</order_email>
                 <invoice_email>0</invoice_email>
                 <paygate_cc_vault_active>0</paygate_cc_vault_active>
                 <paygate_pay_method_active>0</paygate_pay_method_active>
                 <paygate_force_payment_type>0</paygate_force_payment_type>
+                <payment_type_terminals></payment_type_terminals>
                 <payment_action>Authorization</payment_action>
                 <model>PayGate\PayWeb\Model\PayGate</model>
                 <successful_order_status>processing</successful_order_status>

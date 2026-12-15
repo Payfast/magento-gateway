@@ -21,7 +21,7 @@
  */
 
 /**
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -78,6 +78,8 @@ use Magento\Framework\Model\AbstractExtensibleModel;
 use Magento\Framework\Event\ManagerInterface;
 use Laminas\Uri\Uri;
 use GuzzleHttp\Client;
+use Payfast\PayfastCommon\Gateway\Request\PaymentRequest;
+use Magento\Directory\Helper\Data as DirectoryHelper;
 
 /**
  * @SuppressWarnings(PHPMD.TooManyFields)
@@ -223,7 +225,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
      */
     protected $_urlBuilder;
     /**
-     * @var UrlInterface
+     * @var FormKey
      */
     protected $_formKey;
     /**
@@ -300,6 +302,16 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     protected Client $httpClient;
 
     /**
+     * @var ResponseValidator
+     */
+    protected ResponseValidator $responseValidator;
+
+    /**
+     * @var DirectoryHelper
+     */
+    protected DirectoryHelper $directory;
+
+    /**
      * @param ConfigFactory $configFactory
      * @param StoreManagerInterface $storeManager
      * @param UrlInterface $urlBuilder
@@ -322,7 +334,10 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
      * @param LoggerInterface $_logger
      * @param Uri $uriHandler
      * @param Client $httpClient
+     * @param ResponseValidator $responseValidator
+     * @param DirectoryHelper $directory
      * @param array $data
+     *
      */
     public function __construct(
         ConfigFactory $configFactory,
@@ -347,6 +362,8 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
         LoggerInterface $_logger,
         Uri $uriHandler,
         Client $httpClient,
+        ResponseValidator $responseValidator,
+        DirectoryHelper $directory,
         array $data = []
     ) {
         $this->_storeManager                   = $storeManager;
@@ -358,6 +375,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
         $this->transactionBuilder              = $transactionBuilder;
         $this->paymentTokenFactory             = $paymentTokenFactory;
         $this->paymentTokenRepository          = $PaymentTokenRepositoryInterface;
+        $this->responseValidator               = $responseValidator;
         $this->paymentTokenManagement          = $paymentTokenManagement;
         $this->customerSession                 = $customerSession;
         $this->paymentTokenManagementInterface = $paymentTokenManagementInterface;
@@ -370,6 +388,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
         $this->_logger                         = $_logger;
         $this->uriHandler                      = $uriHandler;
         $this->httpClient                      = $httpClient;
+        $this->directory                       = $directory;
 
         $parameters = ['params' => [$this->_code]];
 
@@ -459,7 +478,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     }
 
     /**
-     * Get Paygate id from configuration
+     * Get Payfast Gateway ID from configuration
      **/
     public function getPaygateId()
     {
@@ -475,6 +494,19 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     }
 
     /**
+     * Get per-payment-type terminal credentials, falling back to the default terminal
+     *
+     * @param string $paymentType
+     * @param int|string|null $storeId
+     *
+     * @return array ['terminal_id' => string, 'encryption_key' => string]
+     */
+    public function getTerminalCredentials(string $paymentType, int|string|null $storeId = null): array
+    {
+        return $this->_config->getTerminalCredentials($paymentType, $storeId);
+    }
+
+    /**
      * Check is test mode or live
      **/
     public function isTestMode()
@@ -483,7 +515,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     }
 
     /**
-     * This is where we compile data posted by the form to Paygate
+     * This is where we compile data posted by the form to Payfast Gateway
      *
      * @return array
      * @throws LocalizedException
@@ -492,14 +524,29 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
      */
     public function getStandardCheckoutFormFields()
     {
-        $pre             = __METHOD__ . ' : ';
+        $pre             = 'Payfast Gateway ' . __METHOD__ . ': ';
         $order           = $this->_checkoutSession->getLastRealOrder();
         $customerSession = $this->customerSession;
-        $encryptionKey   = $this->_config->getEncryptionKey();
         if (!$order || $order->getPayment() == null) {
             return ["error" => "invalid order"];
         }
         $orderData = $order->getPayment()->getData();
+
+        $paymentType = $orderData['additional_information']['paygate-payment-type']
+                       ?? $order->getPayment()->getAdditionalInformation('paygate-payment-type')
+                          ?? 'CC';
+
+        $this->_logger->info(
+            'Payfast Gateway Checkout: additional information: ' . json_encode($orderData['additional_information'] ?? 'none')
+        );
+
+        $credentials   = $this->_config->getTerminalCredentials($paymentType, $order->getStoreId());
+        $paygateId     = $credentials['terminal_id'];
+        $encryptionKey = $credentials['encryption_key'];
+
+        $this->_logger->info(
+            'Payfast Gateway Checkout: terminal routing: payment type [' . $paymentType . '] -> terminal ID [' . $paygateId . ']'
+        );
 
         $vaultId      = "";
         $vaultEnabled = false;
@@ -517,11 +564,11 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
             }
         }
 
-        $this->_logger->debug($pre . 'serverMode : ' . $this->getConfigData('test_mode'));
+        $this->_logger->debug($pre . 'test mode: ' . $this->getConfigData('test_mode'));
 
-        $fields = $this->prepareFields($order);
+        $fields = $this->prepareFields($order, null, $paygateId);
 
-        $this->_logger->debug($pre . 'Paygate order fields : ' . json_encode($fields));
+        $this->_logger->debug($pre . 'order fields: ' . json_encode($fields));
 
         if (!empty($vaultId)) {
             $fields['VAULT']    = 1;
@@ -535,11 +582,8 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
             unset($fields['PAY_METHOD_DETAIL']);
         }
 
-        //@codingStandardsIgnoreStart
-        $fields['CHECKSUM'] = md5(implode('', $fields) . $encryptionKey);
-        //@codingStandardsIgnoreEnd
-
-        $response = $this->guzzlePost('https://secure.paygate.co.za/payweb3/initiate.trans', $fields);
+        $paymentRequest = new PaymentRequest($paygateId, $encryptionKey);
+        $response       = $paymentRequest->initiate($fields);
 
         $this->uriHandler->setQuery($response);
 
@@ -571,12 +615,13 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
      * @noinspection PhpUndefinedMethodInspection
      *
      * @param Order $order
-     * @param string $api
+     * @param string|null $api
+     * @param string|null $terminalId Optional terminal ID override for multi-terminal routing
      *
      * @return array
      * @throws LocalizedException
      */
-    public function prepareFields($order, $api = null): array
+    public function prepareFields(Order $order, ?string $api = null, ?string $terminalId = null): array
     {
         $billing = $order->getBillingAddress();
         $formKey = $this->_formKey->getFormKey();
@@ -596,13 +641,14 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
 
         $currency = $order->getOrderCurrencyCode();
 
-        $DateTime  = new DateTime();
-        $paygateId = $this->_config->getPaygateId();
+        $DateTime = new DateTime();
+
+        $paygateId = $terminalId ?? $this->_config->getPaygateId();
 
         if (!empty($order->getTotalDue())) {
-            $price = number_format($order->getTotalDue(), 2, '', '');
+            $price = $this->responseValidator->toCents($order->getTotalDue());
         } else {
-            $price = number_format($this->getTotalAmount($order), 2, '', '');
+            $price = $this->responseValidator->toCents($this->getTotalAmount($order));
         }
 
         if ($api) {
@@ -636,7 +682,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
             'paygate/notify',
             ['_secure' => true]
         ) . '?eid=' . $orderID;
-        $fields['USER3']      = 'magento2-v2.6.2';
+        $fields['USER3']      = 'magento2-v2.7.0';
 
         return $fields;
     }
@@ -848,7 +894,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
             )
         );
 
-        $expiry = $this->getExpirationDate($month, $year);
+        $expiry = $this->getExpirationDate((int)$month, (int)$year);
         $paymentToken->setExpiresAt($expiry);
 
         $paymentToken->setType($type);
@@ -926,19 +972,15 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
             $order    = $this->getOrderByOrderId($order_id);
 
             $orderQuery['transaction_id'] = $transactionId;
-            $orderQuery['reference']      = $order->getRealOrderId();
+            $orderQuery['reference']      = $this->responseValidator->getQueryReference($order);
             $orderQuery['store_id']       = $order->getStoreId();
+            $orderQuery['payment_type']   = $payment->getAdditionalInformation('paygate-payment-type') ?? 'CC';
             $result                       = $this->_PaygateHelper->getQueryResult($orderQuery);
-            $result                       = explode("&", $result);
-
-            foreach ($result as $param) {
-                $pr                  = explode("=", $param);
-                $paymentData[$pr[0]] = $pr[1];
-            }
+            $paymentData = $this->responseValidator->parseQueryResponse($result);
 
             $paymentData['PAY_REQUEST_ID'] = $transactionId;
             $paymentData['PAYMENT_TITLE']  = "PAYGATE_PAYWEB";
-            $this->_PaygateHelper->updatePaymentStatus($order, $result);
+            $this->_PaygateHelper->updatePaymentStatus($order, $paymentData);
         }
 
         return $paymentData;
@@ -968,8 +1010,8 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
      */
     protected function _placeOrder(Payment $payment, float $amount)
     {
-        $pre = __METHOD__ . " : ";
-        $this->_logger->debug($pre . 'bof');
+        $pre = 'Payfast Gateway ' . __METHOD__ . ': ';
+        $this->_logger->debug($pre . 'start');
     }
 
     /**
@@ -1036,7 +1078,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
 
             $response = $expDate->format('Y-m-d 00:00:00');
         } catch (Exception $e) {
-            $this->_logger->debug($e->getMessage());
+            $this->_logger->debug('Payfast Gateway Checkout: ' . $e->getMessage());
         }
 
         return $response;
@@ -1045,7 +1087,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     /**
      * Gets gateway code
      *
-     * @return Paygate|string
+     * @return PayGate|string
      */
     public function getCode()
     {
@@ -1185,7 +1227,7 @@ class PayGate extends AbstractExtensibleModel implements MethodInterface, Paymen
     /**
      * Gateway can edit attribute
      *
-     * @return false
+     * @return bool
      */
     public function canEdit()
     {

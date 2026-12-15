@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -14,7 +14,7 @@
         <section id="payment">
             <group id="paygate" translate="label" type="text" sortOrder="1" showInDefault="1" showInWebsite="1"
                    showInStore="1">
-                <label>Paygate PayWeb3</label>
+                <label>Payfast Gateway</label>
                 <field id="active" translate="label" type="select" sortOrder="1" showInDefault="1" showInWebsite="1"
                        showInStore="1">
                     <label>Enabled</label>
@@ -28,7 +28,7 @@
                 </field>
                 <field id="paygate_id" translate="label" type="text" sortOrder="3" showInDefault="1" showInWebsite="1"
                        showInStore="1">
-                    <label>Paygate ID</label>
+                    <label>Terminal ID</label>
                     <config_path>payment/paygate/paygate_id</config_path>
                 </field>
                 <field id="encryption_key" translate="label" type="obscure" sortOrder="4" showInDefault="1"
@@ -129,6 +129,15 @@
                     <label>Select Payment Types to show on Checkout</label>
                     <source_model>PayGate\PayWeb\Model\PaymentTypes</source_model>
                     <config_path>payment/paygate/enable_payment_types</config_path>
+                </field>
+                <field id="payment_type_terminals" translate="label comment" sortOrder="16.5"
+                       showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Payment Type Terminal Configuration</label>
+                    <frontend_model>PayGate\PayWeb\Block\Adminhtml\System\Config\PaymentTypeTerminals</frontend_model>
+                    <backend_model>PayGate\PayWeb\Model\Config\Backend\PaymentTypeTerminals</backend_model>
+                    <config_path>payment/paygate/payment_type_terminals</config_path>
+                    <comment>
+                        <![CDATA[Configure specific terminal IDs for each payment type. Payment types not listed here will use the default Terminal ID above.]]></comment>
                 </field>
                 <field id="successful_order_status" translate="label" type="select" sortOrder="17" showInDefault="1"
                        showInWebsite="1" showInStore="1">

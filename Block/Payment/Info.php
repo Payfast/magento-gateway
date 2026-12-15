@@ -4,7 +4,7 @@
  */
 
 /*
- * Copyright (c) 2025 Payfast (Pty) Ltd
+ * Copyright (c) 2026 Payfast (Pty) Ltd
  *
  * Author: App Inlet (Pty) Ltd
  *
@@ -18,7 +18,7 @@ use Magento\Payment\Model\Config;
 use PayGate\PayWeb\Model\InfoFactory;
 
 /**
- * Paygate common payment info block
+ * Payfast Gateway common payment info block
  * Uses default templates
  */
 class Info extends \Magento\Payment\Block\Info
